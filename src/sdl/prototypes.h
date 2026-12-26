@@ -317,6 +317,8 @@ void DrawDemoBanner(void);
 void DrawRedefineMenuLine(byte row, byte color);
 void ShowGameRedefineMenu(void);
 void ShowMusicJukebox(void);
+void DrawVolumeLine(int16 kind, int16 isSelected);
+void ShowVolumeMenu(void);
 void ToggleAspectRatio(void);
 void ToggleMusic(void);
 void ShowPreviews(byte n);

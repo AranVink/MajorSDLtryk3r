@@ -222,6 +222,9 @@ Allow AdLibService() to play music. [ID_SD, SD_MusicOn()]
 void StartAdLibPlayback(void)
 {
     enableAdLib = true;
+#ifdef PLATFORM_SDL
+    RecordingResume();
+#endif
 }
 
 /*
@@ -245,6 +248,7 @@ void StopAdLibPlayback(void)
     enableAdLib = false;
 #ifdef PLATFORM_SDL
     enable();
+    RecordingPause();
 #endif
 }
 
@@ -331,6 +335,9 @@ void StartMusic(char *name)
     fclose(fp);
 
     SwitchMusic((int16 far *)musicBuffer);
+#ifdef PLATFORM_SDL
+    RecordingPlay(name);
+#endif
 }
 
 /*

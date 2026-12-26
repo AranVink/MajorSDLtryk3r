@@ -18,6 +18,8 @@
  *   200 shot a.bmp      save the displayed page
  *   200 window b.bmp    save the window's contents, with the aspect ratio applied
  *   200 size 1280x720   resize the window
+ *   200 click 40x30     click there in the window
+ *   250 wait 500        let 500 ms of real time pass, for other threads and programs
  *   300 quit -          close the window
  *
  * With STRYKORE_AUDIO set too, the sound goes to that file, in step with the
@@ -110,6 +112,13 @@ static int TestIdle(void)
             SDL_SetWindowSize(window, width, height);
             SDL_SyncWindow(window);
         }
+        else if (strcmp(testCommand, "click") == 0) {
+            SDL_Event event = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_LEFT } };
+
+            sscanf(testArg, "%fx%f", &event.button.x, &event.button.y);
+            NowPlayingHandleMouse(renderer, &event);
+        }
+        else if (strcmp(testCommand, "wait") == 0) SDL_Delay(atoi(testArg));
         else if (strcmp(testCommand, "down") == 0) QueueKey(code);
         else if (strcmp(testCommand, "up") == 0) QueueKey(code | 0x80);
         else if (strcmp(testCommand, "key") == 0) {

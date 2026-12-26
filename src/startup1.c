@@ -139,6 +139,12 @@ void Startup(void)
     WaitUntilTick(730);
     DrawLargeBackedTextLine("PRESENTS", 12, 96, 0, 0, 0);
     WaitUntilTick(900);
+#ifdef PLATFORM_SDL
+    /* The --metal fanfare is longer. Any key skips the rest. */
+    lastScancode = 0;
+    while (RecordingIsFanfarePlaying() && lastScancode == 0)
+        IDLE();
+#endif
     SetDrawPage(!drawPageNumber);
     FillDrawPage(0, 11);
     outport(0x3ce, 5);

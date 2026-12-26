@@ -88,6 +88,17 @@ void enable(void);
 
 int   SoundOpen(void);                  /* false: no audio device */
 void  SoundClose(void);
+
+/* Volumes run from 0 to VOLUME_MAX. At the maximum, the default, the mix is what the
+   hardware made. */
+#define VOLUME_MAX      10
+#define VOLUME_MUSIC    0
+#define VOLUME_SOUND    1               /* Sound Blaster and PC speaker */
+int   SoundGetVolume(int kind);
+void  SoundSetVolume(int kind, int volume);     /* limits `volume` to the range */
+void  SoundLoadVolumes(void);
+void  SoundSaveVolumes(void);
+
 void  SoundSetTimerRate(word divisor);  /* PIT channel 0, in PIT clocks */
 dword SoundTimerDivisor(void);
 void  SoundWriteOpl(byte addr, byte data);
@@ -96,6 +107,50 @@ byte  SoundReadSpeakerPort(void);
 void  SoundPlayBlock(const byte *data, dword length, byte timeValue, int codec, int hasReference);
 void  SoundPlaySilence(dword length, byte timeValue);
 void  SoundStopBlock(void);
+
+/* ---- recordings.c: recordings instead of the AdLib music, from the player's files or
+   Spotify Soloist. All of these do nothing unless one of the two was started. ---- */
+void RecordingStartFiles(const char *dir, const char *saveDir, int useMetal);   /* dir NULL: saveDir/music */
+void RecordingStartSoloist(int useMetal);       /* useMetal: another title song and fanfare */
+void RecordingStop(void);
+void RecordingPlay(const char *imfName);
+void RecordingPause(void);
+void RecordingResume(void);
+void RecordingSetJukebox(int enabled);  /* the next songs are the player's choice */
+void RecordingSetVolume(int percent);   /* for a player outside the game's own mix */
+int  RecordingIsFanfarePlaying(void);   /* keep the logo on the screen */
+int  RecordingIsMuting(void);           /* leave the OPL out of the mix */
+void RecordingMix(int *left, int *right, int volume);
+
+/* ---- soloist.c: Spotify Soloist instead of the AdLib music for
+   recordings.c. All of these do nothing unless SoloistStart() was called. ---- */
+void SoloistStart(int useMetal);        /* useMetal: another title song */
+void SoloistStop(void);
+void SoloistPlay(const char *imfName);
+void SoloistSetJukebox(int enabled);    /* the next songs are the player's choice */
+void SoloistPause(void);
+void SoloistResume(void);
+void SoloistSetVolume(int percent);
+int  SoloistIsFanfarePlaying(void);     /* keep the logo on the screen */
+int  SoloistIsMuting(void);             /* leave the OPL out of the mix */
+
+/* ---- nowplaying.c: shows the cover and details of soloist.c's song. All of these do
+   nothing unless NowPlayingStart() was called. ---- */
+typedef struct {
+    char title[256], artist[256], album[256];   /* UTF-8 */
+    char coverUrl[256];                 /* a JPEG file, or "" */
+    char link[256];                     /* opened by a click, or "" */
+} TrackInfo;
+struct SDL_Renderer;
+struct SDL_FRect;
+union SDL_Event;
+void NowPlayingStart(const char *logoPath);     /* Spotify's logo, a PNG file */
+void NowPlayingStop(void);
+void NowPlayingSet(const TrackInfo *info);      /* NULL: no song */
+void NowPlayingSetPaused(int paused);   /* hides it */
+int  NowPlayingHasChanged(void);        /* since the last call */
+void NowPlayingHandleMouse(struct SDL_Renderer *renderer, const union SDL_Event *event);
+void NowPlayingDraw(struct SDL_Renderer *renderer, const struct SDL_FRect *picture);
 
 /* ---- dosrtl.c: Turbo C 2.0 runtime library ---- */
 

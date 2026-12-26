@@ -50,14 +50,16 @@ GAME_FLAGS := -std=gnu17 -funsigned-char -fwrapv -fno-strict-aliasing \
 # unit1-3.c each #include the topic files.
 SRCS := src/unit1.c src/unit2.c src/unit3.c src/spawn.c src/music.c src/digisnd.c \
         src/sdl/bss.c src/sdl/dosrtl.c src/sdl/ega.c src/sdl/sdl_main.c \
-        src/sdl/sdl_sound.c third_party/nukedopl/nukedopl.c
+        src/sdl/sdl_sound.c src/sdl/recordings.c src/sdl/soloist.c src/sdl/nowplaying.c \
+        third_party/nukedopl/nukedopl.c third_party/stb/stb_image.c
 ifneq ($(findstring TRACE,$(EXTRA)),)
 SRCS += src/trace.c
 endif
 OBJS := $(patsubst %.c,$(B)/obj/%.o,$(SRCS))
 
 ifeq ($(TARGET),windows)
-OBJS += $(B)/obj/windows.o
+OBJS += $(B)/obj/windows.o $(B)/obj/src/sdl/mfdecode.o
+SDL_LIBS += -lole32
 endif
 
 all: $(B)/strykore$(EXE)

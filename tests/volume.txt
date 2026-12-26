@@ -1,0 +1,14 @@
+40 key 1c
+4500 key 39
+4900 key 22
+5300 shot options.bmp
+5340 key 2f
+5700 key 4b
+5740 key 4b
+5780 key 4b
+5820 key 50
+5860 key 4b
+5900 shot volume.bmp
+5940 key 01
+6300 key 01
+6400 quit -
