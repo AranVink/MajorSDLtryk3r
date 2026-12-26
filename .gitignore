@@ -1,0 +1,49 @@
+# ---------------------------------------------------------------------------
+# Major Stryker game data -- copyright Apogee Software. Never commit.
+# Patterns are case-insensitive because DOS files may be either case.
+# ---------------------------------------------------------------------------
+
+# Episode group files and everything the game reads or writes:
+# VOLUMExy.MSx, HS.MSx (high scores), SRx.MSx (saves), CONFIG.MS, SRA.MS, SRN.MS
+*.[Mm][Ss]
+*.[Mm][Ss][0-9]
+
+# Entries extracted from the group files (tiles, images, text, sounds, music)
+*.[Dd][Rr][0-9]
+*.[Vv][Oo][Cc]
+*.[Ii][Mm][Ff]
+
+# Original executables, unpacked or not (STRYKER.EXE, STRYKER_UNPACKED.EXE, ...),
+# plus every build output.
+*.[Ee][Xx][Ee]
+*.[Cc][Oo][Mm]
+
+# Apogee's documentation that ships with the game
+[Mm][Aa][Nn][Uu][Aa][Ll].[Pp][Dd][Ff]
+[Rr][Ee][Aa][Dd][Mm][Ee].[Tt][Xx][Tt]
+[Oo][Rr][Dd][Ee][Rr].[Ff][Rr][Mm]
+[Vv][Ee][Nn][Dd][Oo][Rr].[Dd][Oo][Cc]
+
+# Downloads
+*.7z
+*.zip
+
+# ---------------------------------------------------------------------------
+# Build outputs
+# ---------------------------------------------------------------------------
+*.[Mm][Aa][Pp]
+*.[Oo][Bb][Jj]
+*.[Oo][Ll][Dd]
+/build/
+
+
+# ---------------------------------------------------------------------------
+# Local / editor / emulator clutter
+# ---------------------------------------------------------------------------
+.DS_Store
+__pycache__/
+*.pyc
+*.[Ss][Ww][Pp]
+*.[Tt][Mm][Pp]
+*.[Bb][Aa][Kk]
+capture/

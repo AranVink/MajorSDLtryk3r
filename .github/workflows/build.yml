@@ -1,0 +1,198 @@
+# Builds the Linux and Windows versions.
+#
+#   push to main    replaces the files of the "latest" prerelease
+#   push of a tag   makes a release for that tag
+#   pull request    only builds
+#
+# The replay tests (make test) need the game data, which is not in this repository, so
+# they do not run here. Run them before pushing.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['**', '!latest']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never two at once for the same branch: the last push must end up as "latest".
+concurrency:
+  group: build-${{ github.ref }}
+
+env:
+  SDL3_VERSION: 3.4.22
+  SDL3_SHA256: 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+  SDL3_MINGW_SHA256: ae41d22d9ce52214e9d691415caaa1205d9e3eedd0a903a87b0202dba73975c0
+  LLVM_MINGW_VERSION: 20261215
+  LLVM_MINGW_SHA256: 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # Ubuntu 24.04 has no SDL3 package, so build it, and ship it with the game.
+      - name: Restore SDL3
+        id: sdl3
+        uses: actions/cache@v6
+        with:
+          path: deps/sdl3
+          key: sdl3-${{ env.SDL3_VERSION }}-ubuntu-24.04-x86_64-1
+
+      # SDL loads these libraries when it runs, if they are there; building needs the headers.
+      - name: Build SDL3
+        if: steps.sdl3.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libjack-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols \
+            libdecor-0-dev libdrm-dev libgbm-dev libgl-dev libgles-dev libegl-dev \
+            libdbus-1-dev libudev-dev
+          mkdir -p deps/src
+          curl -fsSL --retry 3 -o deps/sdl3.tar.gz \
+            "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-$SDL3_VERSION.tar.gz"
+          echo "$SDL3_SHA256  deps/sdl3.tar.gz" | sha256sum -c
+          tar -xzf deps/sdl3.tar.gz -C deps/src --strip-components=1
+          cmake -S deps/src -B deps/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/deps/sdl3" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_RPATH=OFF
+          cmake --build deps/build
+          cmake --install deps/build --strip
+
+      # $ORIGIN: look for libSDL3.so.0 next to the program.
+      - name: Build
+        run: |
+          export PKG_CONFIG_PATH="$PWD/deps/sdl3/lib/pkgconfig"
+          make -j"$(nproc)" CFLAGS=-O2 'LINK_FLAGS=-s -Wl,-rpath,\$$ORIGIN'
+
+      - name: Package
+        run: |
+          dir=strykore-linux-x86_64
+          mkdir -p "dist/$dir"
+          cp build/strykore README.md AUTHORS.md LICENSE "dist/$dir/"
+          cp -L deps/sdl3/lib/libSDL3.so.0 "dist/$dir/"
+          cp third_party/nukedopl/COPYING "dist/$dir/LICENSE-NukedOPL3.txt"
+          cp deps/sdl3/share/licenses/SDL3/LICENSE.txt "dist/$dir/LICENSE-SDL3.txt"
+          tar -C dist -czf "dist/$dir.tar.gz" "$dir"
+
+      # Without game data, the game must start, say so and stop.
+      - name: Check that it starts
+        run: |
+          mkdir check
+          tar -xzf dist/strykore-linux-x86_64.tar.gz -C check
+          cd check/strykore-linux-x86_64
+          ldd strykore
+          ldd strykore | grep -q '/strykore-linux-x86_64/.*libSDL3\.so\.0'
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout -s KILL 30 \
+            ./strykore --save . > out.txt 2>&1
+          cat out.txt
+          grep -q 'VOLUME file missing' out.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: strykore-linux-x86_64
+          path: dist/strykore-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download llvm-mingw and SDL3
+        run: |
+          mkdir -p deps/llvm-mingw deps/sdl3
+          curl -fsSL --retry 3 -o deps/llvm-mingw.tar.xz \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VERSION/llvm-mingw-$LLVM_MINGW_VERSION-ucrt-ubuntu-22.04-x86_64.tar.xz"
+          curl -fsSL --retry 3 -o deps/sdl3.tar.gz \
+            "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-devel-$SDL3_VERSION-mingw.tar.gz"
+          echo "$LLVM_MINGW_SHA256  deps/llvm-mingw.tar.xz" | sha256sum -c
+          echo "$SDL3_MINGW_SHA256  deps/sdl3.tar.gz" | sha256sum -c
+          tar -xJf deps/llvm-mingw.tar.xz -C deps/llvm-mingw --strip-components=1
+          tar -xzf deps/sdl3.tar.gz -C deps/sdl3 --strip-components=1
+
+      - name: Build
+        run: |
+          export PATH="$PWD/deps/llvm-mingw/bin:$PATH"
+          make -j"$(nproc)" windows SDL3_DIR="$PWD/deps/sdl3/x86_64-w64-mingw32"
+
+      - name: Package
+        run: |
+          dir=strykore-windows-x86_64
+          mkdir -p "dist/$dir"
+          cp build/windows/strykore.exe build/windows/SDL3.dll README.md AUTHORS.md "dist/$dir/"
+          cp LICENSE "dist/$dir/LICENSE.txt"
+          cp third_party/nukedopl/COPYING "dist/$dir/LICENSE-NukedOPL3.txt"
+          cp deps/sdl3/LICENSE.txt "dist/$dir/LICENSE-SDL3.txt"
+          cd dist && zip -r "$dir.zip" "$dir"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: strykore-windows-x86_64
+          path: dist/strykore-windows-x86_64.zip
+          if-no-files-found: error
+
+  # --help stops before SDL starts, but Windows must first load the program and SDL3.dll.
+  windows-check:
+    name: Windows, check that it starts
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: strykore-windows-x86_64
+      - shell: pwsh
+        run: |
+          Expand-Archive strykore-windows-x86_64.zip -DestinationPath .
+          $p = Start-Process .\strykore-windows-x86_64\strykore.exe -ArgumentList '--help' -Wait -PassThru
+          "exit code $($p.ExitCode)"
+          exit $p.ExitCode
+
+  release:
+    name: Release
+    needs: [linux, windows, windows-check]
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Update the "latest" prerelease
+        if: github.ref_type == 'branch'
+        run: |
+          git tag -f latest
+          git push -f origin refs/tags/latest
+          notes="Automatic build of main, commit $GITHUB_SHA. No game data is included; see the README."
+          if gh release view latest > /dev/null 2>&1; then
+            gh release edit latest --prerelease --title "Latest build" --notes "$notes"
+            gh release upload latest dist/* --clobber
+          else
+            gh release create latest dist/* --verify-tag --prerelease --title "Latest build" --notes "$notes"
+          fi
+
+      # On a second run for the same tag, only replace the files.
+      - name: Release the tag
+        if: github.ref_type == 'tag'
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          fi

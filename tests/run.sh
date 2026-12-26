@@ -1,0 +1,58 @@
+#!/bin/bash
+# Tests for the Linux build. Takes about a minute; needs the data of all three
+# episodes, but no display or sound card.
+#
+#   1. menus: a scripted run with AddressSanitizer and UBSan: title, menu, new
+#      game, save a game, play on, quit.
+#   2. aspect: the "Aspect Ratio" option changes the picture's shape and is saved.
+#   3. traces: play all 12 demos and all 36 levels, and compare every frame's game
+#      state and video memory with what the DOS build did (dos-trace.sha256; see
+#      src/trace.c).
+#
+# usage: tests/run.sh DATA_DIR
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+DATA=$(cd "${1:-${STRYKORE_DATA:-.}}" && pwd) || exit 1
+OUT=$ROOT/build/tests/$(date +%Y%m%d-%H%M%S)
+JOBS=${JOBS:-$(nproc)}
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+mkdir -p "$OUT"
+failed=0
+
+ls "$DATA" | grep -qi '^volume3b.ms3$' || { echo "usage: $0 DATA_DIR (with all three episodes)" >&2; exit 1; }
+make -s -C "$ROOT" -j"$JOBS" B=build/asan EXTRA="-DTESTING -fsanitize=address,undefined -w" || exit 1
+make -s -C "$ROOT" -j"$JOBS" B=build/trace EXTRA="-DTRACE -w" || exit 1
+
+# SDL turns SIGTERM into a quit event, so a hung run needs SIGKILL.
+menus() {
+    mkdir -p "$OUT/menus/save"; cd "$OUT/menus" || return 1
+    ASAN_OPTIONS=detect_leaks=0 STRYKORE_SCRIPT=$ROOT/tests/menus.txt \
+        timeout -s KILL 60 "$ROOT/build/asan/strykore" --data "$DATA" --save save > out.txt 2>&1 || return 1
+    ! grep -E 'runtime error|ERROR' out.txt && [ -s game.bmp ] && [ -s save/config.ms ] &&
+        grep -q '^2 abc' save/SRN.ms && [ "$(wc -c < save/SRc.ms)" -eq 21 ]
+}
+
+aspect() {
+    mkdir -p "$OUT/aspect/save"; cd "$OUT/aspect" || return 1
+    ASAN_OPTIONS=detect_leaks=0 SDL_RENDER_DRIVER=software STRYKORE_SCRIPT=$ROOT/tests/aspect.txt \
+        timeout -s KILL 60 "$ROOT/build/asan/strykore" --data "$DATA" --save save > out.txt 2>&1 || return 1
+    ! grep -E 'runtime error|ERROR' out.txt && grep -q '^aspect_correction 0' save/display.ms &&
+        [ "$(python3 "$ROOT/tests/picture-area.py" on.bmp)" = 960x720+160+0 ] &&
+        [ "$(python3 "$ROOT/tests/picture-area.py" off.bmp)" = 960x600+160+60 ]
+}
+
+trace() {   # EXPECTED_SHA256 NAME
+    mkdir -p "$OUT/$2/save"; cd "$OUT/$2" || return 1
+    TRACE=$2 timeout -s KILL 60 "$ROOT/build/trace/strykore" --data "$DATA" --save save > out.txt 2>&1
+    if [ "$(sha256sum < TRACE.BIN | cut -d' ' -f1)" = "$1" ]; then echo "ok   trace $2"
+    else echo "FAIL trace $2 ($OUT/$2/TRACE.BIN)"; return 1; fi
+}
+export -f trace; export ROOT DATA OUT
+
+(menus) & menus=$!
+(aspect) & aspect=$!
+if wait $menus; then echo "ok   menus"; else echo "FAIL menus ($OUT/menus/out.txt)"; failed=1; fi
+if wait $aspect; then echo "ok   aspect"; else echo "FAIL aspect ($OUT/aspect/out.txt)"; failed=1; fi
+xargs -P "$JOBS" -n 2 bash -c 'trace "$0" "$1"' < "$ROOT/tests/dos-trace.sha256" || failed=1
+[ $failed -eq 0 ] && echo "all tests passed"
+exit $failed

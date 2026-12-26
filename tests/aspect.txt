@@ -1,0 +1,8 @@
+40 key 1c
+4500 key 39
+4900 key 22
+5310 size 1280x720
+5320 window on.bmp
+5340 key 1e
+5710 window off.bmp
+5720 quit -

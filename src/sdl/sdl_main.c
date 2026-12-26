@@ -1,0 +1,581 @@
+/**
+ * Strykore
+ * Copyright (c) 2026 Aran Vink, Claude Code Opus and contributors
+ *
+ * This source code is licensed under the MIT license found in the LICENSE file
+ * in the root directory of this source tree.
+ */
+
+/*
+ * WINDOW, INPUT AND TIME
+ *
+ * SDL3 stands in for the monitor, the keyboard controller, the game port and
+ * the 140 Hz side of the timer interrupt. The game spends its waiting time in
+ * loops that poll variables its interrupt handlers used to change;
+ * PlatformIdle() sits in those loops and does the handlers' work.
+ */
+#include <SDL3/SDL.h>
+#include <limits.h>
+#include <unistd.h>
+#include "../stryker.h"
+#ifdef PLATFORM_WINDOWS
+/* windows.h has its own ideas about far, pascal, byte and word */
+__declspec(dllimport) int __stdcall AttachConsole(unsigned long pid);
+#endif
+
+#define PIT_CLOCK       1193182
+#define SCREEN_W        320
+#define SCREEN_H        200
+#define FRAME_NS        (SDL_NS_PER_SECOND / 70)    /* the EGA's refresh rate */
+#define MAX_LAG_NS      (SDL_NS_PER_SECOND / 5)
+#define KEY_QUEUE_SIZE  64
+
+static SDL_Window   *window = NULL;
+static SDL_Renderer *renderer = NULL;
+static SDL_Texture  *texture = NULL;
+static SDL_Gamepad  *gamepad = NULL;
+static int  isGamepadNew = 0;
+static int  isFullscreen = 0;
+static int  windowScale = 3;
+static int  isAspectCorrected = 1;
+static int  needsRedraw = 1;
+
+static byte keyQueue[KEY_QUEUE_SIZE];
+static unsigned keyHead = 0, keyTail = 0;
+static byte keyboardPort = 0;
+
+static Uint64 nextTick = 0, nextFrame = 0;
+
+/* Game port: how many more reads each axis bit stays set after a trigger */
+static int stickCountX = 0, stickCountY = 0;
+
+#define STICK_MIN    10             /* reads for left/up, centre, right/down */
+#define STICK_CENTER 110
+#define STICK_MAX    210
+
+/*
+ * Keyboard
+ */
+
+/* SDL scancode to PC scancode set 1. The game ignores E0h prefixes, so the
+   grey keys share codes with the keypad. */
+static byte ToPCScancode(SDL_Scancode code)
+{
+    static const byte letters[26] = {
+        0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32,
+        0x31, 0x18, 0x19, 0x10, 0x13, 0x1f, 0x14, 0x16, 0x2f, 0x11, 0x2d, 0x15, 0x2c
+    };
+
+    if (code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z) return letters[code - SDL_SCANCODE_A];
+    if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_0) return code - SDL_SCANCODE_1 + 0x02;
+    if (code >= SDL_SCANCODE_F1 && code <= SDL_SCANCODE_F10) return code - SDL_SCANCODE_F1 + 0x3b;
+
+    switch (code) {
+    case SDL_SCANCODE_ESCAPE:       return 0x01;
+    case SDL_SCANCODE_MINUS:        return 0x0c;
+    case SDL_SCANCODE_EQUALS:       return 0x0d;
+    case SDL_SCANCODE_BACKSPACE:    return 0x0e;
+    case SDL_SCANCODE_TAB:          return 0x0f;
+    case SDL_SCANCODE_LEFTBRACKET:  return 0x1a;
+    case SDL_SCANCODE_RIGHTBRACKET: return 0x1b;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:     return 0x1c;
+    case SDL_SCANCODE_LCTRL:
+    case SDL_SCANCODE_RCTRL:        return 0x1d;
+    case SDL_SCANCODE_SEMICOLON:    return 0x27;
+    case SDL_SCANCODE_APOSTROPHE:   return 0x28;
+    case SDL_SCANCODE_GRAVE:        return 0x29;
+    case SDL_SCANCODE_LSHIFT:       return 0x2a;
+    case SDL_SCANCODE_BACKSLASH:    return 0x2b;
+    case SDL_SCANCODE_COMMA:        return 0x33;
+    case SDL_SCANCODE_PERIOD:       return 0x34;
+    case SDL_SCANCODE_SLASH:
+    case SDL_SCANCODE_KP_DIVIDE:    return 0x35;
+    case SDL_SCANCODE_RSHIFT:       return 0x36;
+    case SDL_SCANCODE_KP_MULTIPLY:  return 0x37;
+    case SDL_SCANCODE_LALT:
+    case SDL_SCANCODE_RALT:         return 0x38;
+    case SDL_SCANCODE_SPACE:        return 0x39;
+    case SDL_SCANCODE_CAPSLOCK:     return 0x3a;
+    case SDL_SCANCODE_NUMLOCKCLEAR: return 0x45;
+    case SDL_SCANCODE_SCROLLLOCK:   return 0x46;
+    case SDL_SCANCODE_HOME:
+    case SDL_SCANCODE_KP_7:         return 0x47;
+    case SDL_SCANCODE_UP:
+    case SDL_SCANCODE_KP_8:         return 0x48;
+    case SDL_SCANCODE_PAGEUP:
+    case SDL_SCANCODE_KP_9:         return 0x49;
+    case SDL_SCANCODE_KP_MINUS:     return 0x4a;
+    case SDL_SCANCODE_LEFT:
+    case SDL_SCANCODE_KP_4:         return 0x4b;
+    case SDL_SCANCODE_KP_5:         return 0x4c;
+    case SDL_SCANCODE_RIGHT:
+    case SDL_SCANCODE_KP_6:         return 0x4d;
+    case SDL_SCANCODE_KP_PLUS:      return 0x4e;
+    case SDL_SCANCODE_END:
+    case SDL_SCANCODE_KP_1:         return 0x4f;
+    case SDL_SCANCODE_DOWN:
+    case SDL_SCANCODE_KP_2:         return 0x50;
+    case SDL_SCANCODE_PAGEDOWN:
+    case SDL_SCANCODE_KP_3:         return 0x51;
+    case SDL_SCANCODE_INSERT:
+    case SDL_SCANCODE_KP_0:         return 0x52;
+    case SDL_SCANCODE_DELETE:
+    case SDL_SCANCODE_KP_PERIOD:    return 0x53;
+    case SDL_SCANCODE_F11:          return 0x57;
+    case SDL_SCANCODE_F12:          return 0x58;
+    default:                        return 0;
+    }
+}
+
+static void QueueKey(byte code)
+{
+    if (code == 0 || (code & 0x7f) == 0 || keyHead - keyTail >= KEY_QUEUE_SIZE) return;
+    keyQueue[keyHead++ % KEY_QUEUE_SIZE] = code;
+}
+
+/* Let go of every key the game polls, for when the window loses the focus. */
+static void ReleaseKeys(void)
+{
+    int count, i;
+    const bool *state = SDL_GetKeyboardState(&count);
+
+    for (i = 0; i < count; i++) {
+        byte code = state[i] ? ToPCScancode((SDL_Scancode)i) : 0;
+
+        if (code != 0) QueueKey(code | 0x80);
+    }
+}
+
+/*
+ * Events
+ */
+
+static void OpenGamepad(SDL_JoystickID id)
+{
+    if (gamepad != NULL) return;
+    gamepad = SDL_OpenGamepad(id);
+    isGamepadNew = gamepad != NULL;
+}
+
+/* Enable a newly connected gamepad without the calibration screen: the game
+   port model always produces the same range. */
+static void SetUpGamepad(void)
+{
+    isGamepadNew = 0;
+    isJoystickReady = true;
+    joystickBandLeft[JOYSTICK_A] = joystickBandTop[JOYSTICK_A] = (STICK_MIN + STICK_CENTER) / 2;
+    joystickBandRight[JOYSTICK_A] = joystickBandBottom[JOYSTICK_A] = (STICK_CENTER + STICK_MAX) / 2;
+}
+
+static void HandleGamepadButton(const SDL_GamepadButtonEvent *event)
+{
+    byte up = event->down ? 0 : 0x80;
+
+    if (event->button == SDL_GAMEPAD_BUTTON_START) QueueKey(SCANCODE_ENTER | up);
+    if (event->button == SDL_GAMEPAD_BUTTON_BACK) QueueKey(SCANCODE_ESC | up);
+}
+
+static void PollEvents(void)
+{
+    SDL_Event event;
+
+    while (SDL_PollEvent(&event)) {
+        switch (event.type) {
+        case SDL_EVENT_QUIT:
+            PlatformQuit();
+            break;
+        case SDL_EVENT_KEY_DOWN:
+            if (event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT)) {
+                if (!event.key.repeat) {
+                    isFullscreen = !isFullscreen;
+                    SDL_SetWindowFullscreen(window, isFullscreen);
+                }
+                break;
+            }
+            /* Repeats go through too: a PC keyboard sends them. */
+            QueueKey(ToPCScancode(event.key.scancode));
+            break;
+        case SDL_EVENT_KEY_UP:
+            QueueKey(ToPCScancode(event.key.scancode) | 0x80);
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            ReleaseKeys();
+            break;
+        case SDL_EVENT_WINDOW_EXPOSED:
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+            needsRedraw = 1;
+            break;
+        case SDL_EVENT_GAMEPAD_ADDED:
+            OpenGamepad(event.gdevice.which);
+            break;
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            if (gamepad != NULL && SDL_GetGamepadID(gamepad) == event.gdevice.which) {
+                SDL_CloseGamepad(gamepad);
+                gamepad = NULL;
+                isGamepadNew = 0;
+                isJoystickReady = false;
+                cmdNorth = cmdSouth = cmdWest = cmdEast = cmdFire = cmdBomb = false;
+            }
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            HandleGamepadButton(&event.gbutton);
+            break;
+        }
+    }
+    /* RunDemos() turns the joystick off and restores it later. */
+    if (isGamepadNew && demoState != DEMO_STATE_PLAY) SetUpGamepad();
+}
+
+/*
+ * Screen
+ */
+
+/*
+ * The game's 320x200 pixels filled a 4:3 monitor, so each was 1.2 times as high as
+ * wide. With the correction on, the picture is the largest 4:3 one that fits, in
+ * steps of 8 pixels. With it off, pixels are square, at the largest whole scale.
+ * These are RigelEngine's rules for its "Aspect ratio correction" option.
+ */
+static SDL_FRect PictureArea(int width, int height)
+{
+    SDL_FRect area;
+
+    if (isAspectCorrected) {
+        if (width * 3 > height * 4) {
+            area.h = SDL_max(height - height % 8, 1);
+            area.w = area.h * 4 / 3;
+        } else {
+            area.w = SDL_max(width - width % 8, 1);
+            area.h = SDL_max(width * 3 / 4 - width * 3 / 4 % 8, 1);
+        }
+    } else {
+        float scale = SDL_min(width / SCREEN_W, height / SCREEN_H);
+
+        /* a window smaller than the picture */
+        if (scale < 1) scale = SDL_min((float)width / SCREEN_W, (float)height / SCREEN_H);
+        area.w = SCREEN_W * scale;
+        area.h = SCREEN_H * scale;
+    }
+    area.x = SDL_floorf((width - area.w) / 2);
+    area.y = SDL_floorf((height - area.h) / 2);
+    return area;
+}
+
+int PlatformGetAspectCorrection(void) { return isAspectCorrected; }
+
+/* The choice has its own file: CONFIG.MS keeps the DOS game's format. */
+void PlatformSetAspectCorrection(int enabled)
+{
+    FILE *fp = fopen("display.ms", "w");
+
+    isAspectCorrected = enabled;
+    needsRedraw = 1;
+    if (fp == NULL) return;
+    fprintf(fp, "aspect_correction %d\r\n", enabled);
+    fclose(fp);
+}
+
+static void LoadDisplaySettings(void)
+{
+    FILE *fp = fopen("display.ms", "r");
+    int value;
+
+    if (fp == NULL) return;
+    if (fscanf(fp, "aspect_correction %d", &value) == 1) isAspectCorrected = value != 0;
+    fclose(fp);
+}
+
+static void Present(void)
+{
+    static dword pixels[SCREEN_W * SCREEN_H];
+
+    if (renderer == NULL) return;
+    if (EgaRender(pixels, needsRedraw)) {
+        SDL_FRect area;
+        int width, height;
+
+        SDL_UpdateTexture(texture, NULL, pixels, SCREEN_W * sizeof(dword));
+        SDL_RenderClear(renderer);
+        SDL_GetRenderOutputSize(renderer, &width, &height);
+        area = PictureArea(width, height);
+        SDL_RenderTexture(renderer, texture, NULL, &area);
+        SDL_RenderPresent(renderer);
+        needsRedraw = 0;
+    }
+}
+
+void PlatformStartVideo(void)
+{
+    if (window != NULL) return;
+    if (!SDL_CreateWindowAndRenderer("Major Stryker", SCREEN_W * windowScale, 240 * windowScale,
+            SDL_WINDOW_RESIZABLE | (isFullscreen ? SDL_WINDOW_FULLSCREEN : 0), &window, &renderer)) {
+        PlatformError("Cannot open a window.");
+        exit(1);
+    }
+    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
+        SCREEN_W, SCREEN_H);
+    if (texture == NULL) {
+        PlatformError("Cannot create a texture.");
+        exit(1);
+    }
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_PIXELART);
+#else
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+#endif
+    SDL_HideCursor();
+}
+
+/*
+ * Time
+ */
+
+#ifdef TESTING
+#include "testing.h"
+#endif
+
+void PlatformIdle(void)
+{
+    Uint64 now;
+
+#ifdef TESTING
+    if (TestIdle()) return;
+#endif
+    PollEvents();
+
+    /* One key at a time, so that a loop polling lastScancode sees each one. */
+    if (keyHead != keyTail) {
+        keyboardPort = keyQueue[keyTail++ % KEY_QUEUE_SIZE];
+        KeyboardInterruptService();
+        return;
+    }
+
+    now = SDL_GetTicksNS();
+    if (now >= nextFrame) {
+        Present();
+        nextFrame = now + FRAME_NS;
+    }
+    if (nextTick == 0 || now > nextTick + MAX_LAG_NS) nextTick = now;
+    if (now >= nextTick) {
+        /* The game's clock runs at a quarter of the timer rate with an AdLib,
+           and at the full rate without (see SetInterruptRate()). */
+        dword clocks = SoundTimerDivisor() * (AdLibPresent ? adlibInterruptRate / 140 : 1);
+
+        gameTickCount++;
+        nextTick += clocks * SDL_NS_PER_SECOND / PIT_CLOCK;
+        return;
+    }
+    SDL_DelayNS(SDL_min(nextTick, nextFrame > now ? nextFrame : nextTick) - now);
+}
+
+/*
+ * I/O ports
+ */
+
+static int StickReads(int axis, SDL_GamepadButton low, SDL_GamepadButton high)
+{
+    int value = SDL_GetGamepadAxis(gamepad, axis);
+
+    if (SDL_GetGamepadButton(gamepad, low)) return STICK_MIN;
+    if (SDL_GetGamepadButton(gamepad, high)) return STICK_MAX;
+    return STICK_CENTER + value * (STICK_MAX - STICK_CENTER) / 32768;
+}
+
+static void TriggerGamePort(void)
+{
+    if (gamepad == NULL) return;
+    SDL_UpdateGamepads();
+    stickCountX = StickReads(SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    stickCountY = StickReads(SDL_GAMEPAD_AXIS_LEFTY, SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+}
+
+/* Bits 0-3 are the axis timers of sticks A and B, 4-7 their buttons (0 =
+   pressed). An axis without a stick never times out. */
+static byte ReadGamePort(void)
+{
+    byte value = 0xfc;
+
+    if (gamepad == NULL) return 0xff;
+    if (stickCountX > 0) { stickCountX--; value |= 0x01; }
+    if (stickCountY > 0) { stickCountY--; value |= 0x02; }
+    if (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH) ||
+        SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_WEST) ||
+        SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) value &= ~0x10;
+    if (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_EAST) ||
+        SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_NORTH) ||
+        SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) value &= ~0x20;
+    return value;
+}
+
+void outport(word port, word value)
+{
+    EgaWritePort(port, value);
+}
+
+void outportb(word port, byte value)
+{
+    if (port == 0x201) TriggerGamePort();
+    else if (port == 0x42 || port == 0x43 || port == 0x61) SoundWriteSpeakerPort(port, value);
+}
+
+byte inportb(word port)
+{
+    if (port == 0x60) return keyboardPort;
+    if (port == 0x61) return SoundReadSpeakerPort();
+    if (port == 0x201) return ReadGamePort();
+    return 0xff;
+}
+
+/*
+ * Startup and exit
+ */
+
+/* A Windows program that is not a console program has nowhere to print, unless
+   the console it was started from lends its own. */
+static void OpenConsole(void)
+{
+#ifdef PLATFORM_WINDOWS
+    if (_fileno(stdout) < 0 && AttachConsole((unsigned long)-1)) {
+        freopen("CONOUT$", "w", stdout);
+        freopen("CONOUT$", "w", stderr);
+    }
+#endif
+}
+
+void PlatformError(const char *message)
+{
+    char text[512];
+
+    snprintf(text, sizeof(text), "%s\n%s", message, SDL_GetError());
+    fprintf(stderr, "error: %s\n", text);
+#ifdef PLATFORM_WINDOWS
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Major Stryker", text, NULL);
+#endif
+}
+
+static void Usage(void)
+{
+    printf(
+        "usage: strykore [options]\n"
+        "  --data DIR      directory with the VOLUMExy.MSx files\n"
+        "  --save DIR      directory for high scores, saved games and settings\n"
+        "  --fullscreen    start in full screen (Alt+Enter switches)\n"
+        "  --scale N       window size, N x 320 by N x 240 (default 3)\n"
+        "  --help          show this help\n");
+}
+
+/* Look for volume1a..3a in the usual places. */
+static int FindDataDir(char *result, size_t size)
+{
+    const char *base = SDL_GetBasePath(), *env = getenv("STRYKORE_DATA");
+    int i, ep;
+
+    if (base == NULL) base = "";
+    for (i = 0; i < 4; i++) {
+        if (i == 0) snprintf(result, size, "%s", env != NULL ? env : ".");
+        if (i == 1) snprintf(result, size, ".");
+        if (i == 2) snprintf(result, size, "%s.", base);
+        if (i == 3) snprintf(result, size, "%sdata", base);
+        DosSetPaths(result, ".");
+        for (ep = 1; ep <= 3; ep++) {
+            char name[16];
+
+            snprintf(name, sizeof(name), "volume%da.ms%d", ep, ep);
+            if (DosFindData(name)) return 1;
+        }
+    }
+    snprintf(result, size, ".");
+    return 0;
+}
+
+static void Cleanup(void)
+{
+    SoundClose();
+    SDL_Quit();
+}
+
+/* Called first thing in main(). */
+int PlatformStart(int argc, char **argv)
+{
+    char dataDir[PATH_MAX] = "", saveDir[PATH_MAX] = "";
+    int i;
+
+    OpenConsole();
+    for (i = 1; i < argc; i++) {
+        const char *next = i + 1 < argc ? argv[i + 1] : NULL;
+
+        if (strcmp(argv[i], "--data") == 0 && next) { snprintf(dataDir, sizeof(dataDir), "%s", next); i++; }
+        else if (strcmp(argv[i], "--save") == 0 && next) { snprintf(saveDir, sizeof(saveDir), "%s", next); i++; }
+        else if (strcmp(argv[i], "--scale") == 0 && next) { windowScale = SDL_clamp(atoi(next), 1, 16); i++; }
+        else if (strcmp(argv[i], "--fullscreen") == 0) isFullscreen = 1;
+        else {
+            Usage();
+            exit(strcmp(argv[i], "--help") == 0 ? 0 : 1);
+        }
+    }
+
+    SDL_SetAppMetadata("Major Stryker (Strykore SDL3)", "1.4", NULL);
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+        PlatformError("Cannot start SDL.");
+        exit(1);
+    }
+    atexit(Cleanup);
+
+    if (dataDir[0] == '\0') FindDataDir(dataDir, sizeof(dataDir));
+    if (saveDir[0] == '\0') {
+        char *pref = SDL_GetPrefPath(NULL, "strykore");     /* creates it */
+
+        snprintf(saveDir, sizeof(saveDir), "%s", pref != NULL ? pref : ".");
+        SDL_free(pref);
+    }
+    DosSetPaths(dataDir, saveDir);
+    LoadDisplaySettings();
+#ifdef TESTING
+    TestStart();
+#endif
+    return 1;
+}
+
+/* The window was closed: save what a normal exit saves, and leave. */
+void PlatformQuit(void)
+{
+    if (isGameReady) {
+        if (demoState != DEMO_STATE_PLAY) SaveConfigurationData();
+        SaveHighScores();
+    }
+    exit(0);
+}
+
+/* Print an 80-column text screen (character, attribute) on the terminal. */
+void PlatformShowText(const byte *cells, int rows)
+{
+    static const char *const high[128] = {
+        "Ç","ü","é","â","ä","à","å","ç","ê","ë","è","ï","î","ì","Ä","Å",
+        "É","æ","Æ","ô","ö","ò","û","ù","ÿ","Ö","Ü","¢","£","¥","₧","ƒ",
+        "á","í","ó","ú","ñ","Ñ","ª","º","¿","⌐","¬","½","¼","¡","«","»",
+        "░","▒","▓","│","┤","╡","╢","╖","╕","╣","║","╗","╝","╜","╛","┐",
+        "└","┴","┬","├","─","┼","╞","╟","╚","╔","╩","╦","╠","═","╬","╧",
+        "╨","╤","╥","╙","╘","╒","╓","╫","╪","┘","┌","█","▄","▌","▐","▀",
+        "α","ß","Γ","π","Σ","σ","µ","τ","Φ","Θ","Ω","δ","∞","φ","ε","∩",
+        "≡","±","≥","≤","⌠","⌡","÷","≈","°","∙","·","√","ⁿ","²","■"," "
+    };
+    static const char ansi[9] = "04261537";     /* PC colour order to ANSI */
+    int row, col;
+
+#ifdef PLATFORM_WINDOWS
+    return;             /* no console of its own */
+#endif
+    if (!isatty(STDOUT_FILENO)) return;
+    for (row = 0; row < rows; row++) {
+        for (col = 0; col < 80; col++) {
+            byte ch = *cells++, attr = *cells++;
+
+            printf("\033[%c;3%c;4%cm", (attr & 8) ? '1' : '0', ansi[attr & 7], ansi[(attr >> 4) & 7]);
+            if (ch >= 0x80) fputs(high[ch - 0x80], stdout);
+            else putchar(ch < 0x20 ? ' ' : ch);
+        }
+        printf("\033[0m\n");
+    }
+}
