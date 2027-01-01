@@ -42,6 +42,7 @@ void FireSpecialWeapon(int16 x, int16 y, int16 kind)
                 specialWeaponPathPos[i] = 0;
                 specialWeaponSubStep[i] = 0;
                 specialWeaponKind[i] = kind;
+                SDL_ONLY(SceneNewObject(SCENE_CARRIER, i);)
                 i = 2;
             }
         }
@@ -58,6 +59,7 @@ void UpdateSpecialWeapons(void)
 
     for (; i < 2; i++) {
         if (specialWeaponKind[i] != 0) {
+            SDL_ONLY(SceneObject(SCENE_CARRIER, i, specialWeaponX[i], specialWeaponY[i]);)
             if (specialWeaponState[i] == 1) {
                 if (specialWeaponSubStep[i] == 0 && specialWeaponPath[specialWeaponPathPos[i]] == 0) {
                     specialWeaponPathPos[i]--;
@@ -173,6 +175,7 @@ void FireEnemyBullet(int16 x, int16 y, int16 dir)
             enemyBullets[i].y = y;
             enemyBullets[i].active = dir + 1;
             enemyBullets[i].timer = 0;
+            SDL_ONLY(SceneNewObject(SCENE_BULLET, i);)
             i = 20;
         }
     }
@@ -202,6 +205,7 @@ void UpdateEnemyBullets(void)
 
     for (; i < 20; i++) {
         if (enemyBullets[i].active != 0 && IsOnScreen(enemyBullets[i].x, enemyBullets[i].y)) {
+            SDL_ONLY(SceneObject(SCENE_BULLET, i, enemyBullets[i].x, enemyBullets[i].y);)
             frame = enemyBullets[i].timer % 2;
             enemyBullets[i].timer++;
             if (enemyBullets[i].timer > 3) enemyBullets[i].timer = 0;
@@ -373,6 +377,7 @@ void AddPlayerShot(int16 x, int16 y, int16 w, int16 h, int16 kind)
                 break;
             }
             playerShotCount++;
+            SDL_ONLY(SceneNewObject(SCENE_SHOT, i);)
             i = 35;
         }
     }
@@ -385,6 +390,7 @@ void UpdatePlayerShots(void)
 
     for (i = 0; i < 35; i++) {
         if (playerShots[i].active != 0) {
+            SDL_ONLY(SceneObject(SCENE_SHOT, i, playerShots[i].x, playerShots[i].y);)
             if (IsOnScreen(playerShots[i].x, playerShots[i].y)) {
                 switch (playerShots[i].unknown) {
                 case 1:

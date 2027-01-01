@@ -269,6 +269,7 @@ int QuickLoad(void)
 
     /* The status panel. This changes some of the state, too. */
     ApplyState();
+    SceneEnd();
     SetDrawPage(drawPageNumber);
     DrawGameScreen();
     ClearStatusLine();

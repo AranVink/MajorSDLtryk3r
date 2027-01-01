@@ -57,6 +57,7 @@ void FillPlayfieldWithTiles(void)
     register int16 n = x;
 
     n = drawPageNumber;
+    SDL_ONLY(SceneShutters(drawPageNumber, n);)
     for (row = 1; row < 11; row++) {
         for (x = 2; x < 34; x += 2) {
             DrawSolidTile((n % 3) * 32 + 0x4ea0, row * 640 + x);
@@ -252,6 +253,7 @@ frames:
             SelectDrawPage(drawPageNumber = !drawPageNumber);
             SelectActivePage(!drawPageNumber);
         }
+        SDL_ONLY(SceneShow();)
 #ifdef TRACE
         TraceFrame();
 #endif
@@ -263,8 +265,13 @@ frames:
         gameTickCount = 0;
         j = 1;
         drawPageOffset = !drawPageNumber << 13;
+        SDL_ONLY(SceneBegin();)
+        SDL_ONLY(SceneSuspend();)
         DrawBackdropTopRow();
+        SDL_ONLY(SceneLayer(SCENE_BACKDROP);)
+        SDL_ONLY(SceneSuspend();)
         DrawMapRegion();
+        SDL_ONLY(SceneLayer(SCENE_BACK);)
         if (isLightningLevel != 0) {
             if (lightningTimer1 <= 0 && isLightning1On != 0) {
                 FillPlayfield(0, 2, 16, 15);
@@ -278,7 +285,9 @@ frames:
         if (isSpawningOff == 0) SpawnQueuedActorsB();
         UpdateBackLayerActors();
         UpdateCarrierActors();
+        SDL_ONLY(SceneSuspend();)
         DrawFrontLayer();
+        SDL_ONLY(SceneLayer(SCENE_FRONT);)
         if (isSpawningOff == 0) SpawnQueuedActorsA();
         DrawSceneryObjects();
         UpdateGroundActors();
@@ -299,6 +308,7 @@ frames:
         UpdateOverlayActors();
         UpdateExplosions();
         UpdateEnemyBullets();
+        SDL_ONLY(SceneObjectsDone();)
         if (rapidFireTimer != 0 && rapidFire < 2) {
             rapidFire = 1;
             rapidFireTimer--;
@@ -681,6 +691,7 @@ frames:
         }
     }
 
+    SDL_ONLY(SceneEnd();)
     if (isLevelRestart == 1 && demoState == 0) goto level;
     if (restoreSlot != 20 && demoState == 0) goto top;
     if (isLevelComplete == 1 && demoState == 0 && levelNum != 11 && levelNum != 23 && levelNum != 35) {

@@ -37,7 +37,9 @@ static SDL_Gamepad  *gamepad = NULL;
 static int  isGamepadNew = 0;
 static int  isFullscreen = 0;
 static int  windowScale = 3;
+static int  textureW = 0, textureH = 0;
 static int  isAspectCorrected = 1;
+static int  isSmooth = 1;
 static int  needsRedraw = 1;
 
 static byte keyQueue[KEY_QUEUE_SIZE];
@@ -45,6 +47,10 @@ static unsigned keyHead = 0, keyTail = 0;
 static byte keyboardPort = 0;
 
 static Uint64 nextTick = 0, nextFrame = 0;
+static Uint64 tickLength = SDL_NS_PER_SECOND / 140, lastTick = 0;
+static Uint64 tickCount = 0;
+static Uint64 frameLength = FRAME_NS;   /* between two pictures */
+static int  hasVSync = 0;
 
 /* Game port: how many more reads each axis bit stays set after a trigger */
 static int stickCountX = 0, stickCountY = 0;
@@ -177,6 +183,8 @@ static void HandleGamepadButton(const SDL_GamepadButtonEvent *event)
     if (event->button == SDL_GAMEPAD_BUTTON_BACK) QueueKey(SCANCODE_ESC | up);
 }
 
+static void SetFrameRate(void);
+
 static void PollEvents(void)
 {
     SDL_Event event;
@@ -199,6 +207,9 @@ static void PollEvents(void)
             break;
         case SDL_EVENT_KEY_UP:
             QueueKey(ToPCScancode(event.key.scancode) | 0x80);
+            break;
+        case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            SetFrameRate();
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             ReleaseKeys();
@@ -264,47 +275,119 @@ static SDL_FRect PictureArea(int width, int height)
     return area;
 }
 
+/* Follow the display for smooth motion. The game itself needs no more than the EGA. */
+static void SetFrameRate(void)
+{
+    const SDL_DisplayMode *display = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    float rate = display != NULL && display->refresh_rate > 0 ? display->refresh_rate : 60;
+
+    hasVSync = SDL_SetRenderVSync(renderer, isSmooth ? 1 : 0) && isSmooth;
+    frameLength = isSmooth ? (Uint64)(SDL_NS_PER_SECOND / rate) : FRAME_NS;
+}
+
 int PlatformGetAspectCorrection(void) { return isAspectCorrected; }
 
-/* The choice has its own file: CONFIG.MS keeps the DOS game's format. */
-void PlatformSetAspectCorrection(int enabled)
+/* The choices have their own file: CONFIG.MS keeps the DOS game's format. */
+static void SaveDisplaySettings(void)
 {
     FILE *fp = fopen("display.ms", "w");
 
-    isAspectCorrected = enabled;
     needsRedraw = 1;
     if (fp == NULL) return;
-    fprintf(fp, "aspect_correction %d\r\n", enabled);
+    fprintf(fp, "aspect_correction %d\r\n", isAspectCorrected);
+    fprintf(fp, "smooth_motion %d\r\n", isSmooth);
     fclose(fp);
+}
+
+void PlatformSetAspectCorrection(int enabled)
+{
+    isAspectCorrected = enabled;
+    SaveDisplaySettings();
+}
+
+int PlatformGetSmoothMotion(void) { return isSmooth; }
+
+void PlatformSetSmoothMotion(int enabled)
+{
+    isSmooth = enabled;
+    SaveDisplaySettings();
+    SetFrameRate();
 }
 
 static void LoadDisplaySettings(void)
 {
     FILE *fp = fopen("display.ms", "r");
+    char name[32];
     int value;
 
     if (fp == NULL) return;
-    if (fscanf(fp, "aspect_correction %d", &value) == 1) isAspectCorrected = value != 0;
+    while (fscanf(fp, "%31s %d", name, &value) == 2) {
+        if (strcmp(name, "aspect_correction") == 0) isAspectCorrected = value != 0;
+        if (strcmp(name, "smooth_motion") == 0) isSmooth = value != 0;
+    }
     fclose(fp);
 }
 
-static void Present(void)
+/* Make `texture` the right size. */
+static int PrepareTexture(int width, int height)
+{
+    if (texture != NULL && width == textureW && height == textureH) return 1;
+    SDL_DestroyTexture(texture);
+    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
+    if (texture == NULL) return 0;
+    textureW = width;
+    textureH = height;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_PIXELART);
+#else
+    SDL_SetTextureScaleMode(texture, width > SCREEN_W ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+#endif
+    return 1;
+}
+
+/* Draw a frame of a level, `size` times as large, into the texture. */
+static int DrawScene(int size)
+{
+    static dword *pixels = NULL;
+    static size_t allocated = 0;
+    size_t needed = (size_t)SCREEN_W * SCREEN_H * size * size * sizeof(dword);
+
+    if (needed > allocated) {
+        free(pixels);
+        pixels = malloc(needed);
+        allocated = pixels != NULL ? needed : 0;
+        if (pixels == NULL) return 0;
+    }
+    if (!SceneRender(pixels, 0, size, 1) || !PrepareTexture(SCREEN_W * size, SCREEN_H * size)) return 0;
+    return SDL_UpdateTexture(texture, NULL, pixels, SCREEN_W * size * sizeof(dword));
+}
+
+/* Returns false if the picture is the same as before. */
+static int Present(void)
 {
     static dword pixels[SCREEN_W * SCREEN_H];
+    int isScene = isSmooth && SceneIsLevel();
 
-    if (renderer == NULL) return;
-    if (EgaRender(pixels, needsRedraw)) {
+    if (renderer == NULL) return 0;
+    if (EgaHasChanged() || (isScene && SceneIsMoving())) needsRedraw = 1;
+    if (needsRedraw) {
         SDL_FRect area;
         int width, height;
 
-        SDL_UpdateTexture(texture, NULL, pixels, SCREEN_W * sizeof(dword));
-        SDL_RenderClear(renderer);
         SDL_GetRenderOutputSize(renderer, &width, &height);
         area = PictureArea(width, height);
+        if (!isScene || !DrawScene(SDL_clamp(((int)area.h + SCREEN_H - 1) / SCREEN_H, 2, SCENE_MAX_SCALE))) {
+            EgaRender(pixels, 1);
+            if (!PrepareTexture(SCREEN_W, SCREEN_H)) return 0;
+            SDL_UpdateTexture(texture, NULL, pixels, SCREEN_W * sizeof(dword));
+        }
+        SDL_RenderClear(renderer);
         SDL_RenderTexture(renderer, texture, NULL, &area);
         SDL_RenderPresent(renderer);
         needsRedraw = 0;
+        return 1;
     }
+    return 0;
 }
 
 void PlatformStartVideo(void)
@@ -315,17 +398,11 @@ void PlatformStartVideo(void)
         PlatformError("Cannot open a window.");
         exit(1);
     }
-    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
-        SCREEN_W, SCREEN_H);
-    if (texture == NULL) {
+    if (!PrepareTexture(SCREEN_W, SCREEN_H)) {
         PlatformError("Cannot create a texture.");
         exit(1);
     }
-#if SDL_VERSION_ATLEAST(3, 4, 0)
-    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_PIXELART);
-#else
-    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
-#endif
+    SetFrameRate();
     SDL_HideCursor();
 }
 
@@ -336,6 +413,14 @@ void PlatformStartVideo(void)
 #ifdef TESTING
 #include "testing.h"
 #endif
+
+double PlatformTicks(void)
+{
+#ifdef TESTING
+    if (testScript != NULL) return testClock;
+#endif
+    return tickCount + (double)(SDL_GetTicksNS() - lastTick) / tickLength;
+}
 
 void PlatformIdle(void)
 {
@@ -353,11 +438,8 @@ void PlatformIdle(void)
         return;
     }
 
+    /* Ticks before pictures: a picture shows the game at the time it is made. */
     now = SDL_GetTicksNS();
-    if (now >= nextFrame) {
-        Present();
-        nextFrame = now + FRAME_NS;
-    }
     if (nextTick == 0 || now > nextTick + MAX_LAG_NS) nextTick = now;
     if (now >= nextTick) {
         /* The game's clock runs at a quarter of the timer rate with an AdLib,
@@ -365,10 +447,20 @@ void PlatformIdle(void)
         dword clocks = SoundTimerDivisor() * (AdLibPresent ? adlibInterruptRate / 140 : 1);
 
         gameTickCount++;
-        nextTick += clocks * SDL_NS_PER_SECOND / PIT_CLOCK;
+        tickCount++;
+        lastTick = nextTick;
+        tickLength = clocks * SDL_NS_PER_SECOND / PIT_CLOCK;
+        nextTick += tickLength;
         return;
     }
-    SDL_DelayNS(SDL_min(nextTick, nextFrame > now ? nextFrame : nextTick) - now);
+    if (now >= nextFrame) {
+        /* With vsync, showing a picture takes until the display is ready for it. Come
+           back a bit early for the next one. */
+        nextFrame = now + frameLength;
+        if (Present() && hasVSync) nextFrame = SDL_GetTicksNS() + frameLength / 2;
+        return;
+    }
+    SDL_DelayNS(SDL_min(nextTick, nextFrame) - now);
 }
 
 /*
