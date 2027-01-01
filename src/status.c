@@ -149,6 +149,7 @@ void DrawGameScreen(void)
         if (page == 0) SetDrawPage(!drawPageNumber);
         if (page == 1) ToggleDrawPage();
         FillDrawPage(0, 0);
+        SDL_ONLY(SceneShutters(drawPageNumber, n);)
         outport(0x3ce, 0x105);
         for (y = 0; y < 12; y++) {
             for (x = 0; x < 20; x++) {

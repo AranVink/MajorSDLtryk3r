@@ -37,6 +37,7 @@ static SDL_Gamepad  *gamepad = NULL;
 static int  isGamepadNew = 0;
 static int  isFullscreen = 0;
 static int  windowScale = 3;
+static int  textureW = 0, textureH = 0;
 static int  isAspectCorrected = 1;
 static int  needsRedraw = 1;
 
@@ -265,26 +266,51 @@ static SDL_FRect PictureArea(int width, int height)
 
 int PlatformGetAspectCorrection(void) { return isAspectCorrected; }
 
-/* The choice has its own file: CONFIG.MS keeps the DOS game's format. */
-void PlatformSetAspectCorrection(int enabled)
+/* The choices have their own file: CONFIG.MS keeps the DOS game's format. */
+static void SaveDisplaySettings(void)
 {
     FILE *fp = fopen("display.ms", "w");
 
-    isAspectCorrected = enabled;
     needsRedraw = 1;
     if (fp == NULL) return;
-    fprintf(fp, "aspect_correction %d\r\n", enabled);
+    fprintf(fp, "aspect_correction %d\r\n", isAspectCorrected);
     fclose(fp);
+}
+
+void PlatformSetAspectCorrection(int enabled)
+{
+    isAspectCorrected = enabled;
+    SaveDisplaySettings();
 }
 
 static void LoadDisplaySettings(void)
 {
     FILE *fp = fopen("display.ms", "r");
+    char name[32];
     int value;
 
     if (fp == NULL) return;
-    if (fscanf(fp, "aspect_correction %d", &value) == 1) isAspectCorrected = value != 0;
+    while (fscanf(fp, "%31s %d", name, &value) == 2) {
+        if (strcmp(name, "aspect_correction") == 0) isAspectCorrected = value != 0;
+    }
     fclose(fp);
+}
+
+/* Make `texture` the right size. */
+static int PrepareTexture(int width, int height)
+{
+    if (texture != NULL && width == textureW && height == textureH) return 1;
+    SDL_DestroyTexture(texture);
+    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
+    if (texture == NULL) return 0;
+    textureW = width;
+    textureH = height;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_PIXELART);
+#else
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+#endif
+    return 1;
 }
 
 static void Present(void)
@@ -314,17 +340,10 @@ void PlatformStartVideo(void)
         PlatformError("Cannot open a window.");
         exit(1);
     }
-    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
-        SCREEN_W, SCREEN_H);
-    if (texture == NULL) {
+    if (!PrepareTexture(SCREEN_W, SCREEN_H)) {
         PlatformError("Cannot create a texture.");
         exit(1);
     }
-#if SDL_VERSION_ATLEAST(3, 4, 0)
-    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_PIXELART);
-#else
-    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
-#endif
     SDL_HideCursor();
 }
 

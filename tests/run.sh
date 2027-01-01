@@ -7,7 +7,7 @@
 #   2. aspect: the "Aspect Ratio" option changes the picture's shape and is saved.
 #   3. traces: play all 12 demos and all 36 levels, and compare every frame's game
 #      state and video memory with what the DOS build did (dos-trace.sha256; see
-#      src/trace.c).
+#      src/trace.c). Every 16th frame, scene.c has to draw the same picture as the EGA.
 #
 # usage: tests/run.sh DATA_DIR
 set -u
@@ -43,8 +43,8 @@ aspect() {
 
 trace() {   # EXPECTED_SHA256 NAME
     mkdir -p "$OUT/$2/save"; cd "$OUT/$2" || return 1
-    TRACE=$2 timeout -s KILL 60 "$ROOT/build/trace/strykore" --data "$DATA" --save save > out.txt 2>&1
-    if [ "$(sha256sum < TRACE.BIN | cut -d' ' -f1)" = "$1" ]; then echo "ok   trace $2"
+    TRACE=$2 TRACE_SCENE=16 timeout -s KILL 60 "$ROOT/build/trace/strykore" --data "$DATA" --save save > out.txt 2>&1
+    if [ "$(sha256sum < TRACE.BIN | cut -d' ' -f1)" = "$1" ] && ! grep '^scene' out.txt; then echo "ok   trace $2"
     else echo "FAIL trace $2 ($OUT/$2/TRACE.BIN)"; return 1; fi
 }
 export -f trace; export ROOT DATA OUT

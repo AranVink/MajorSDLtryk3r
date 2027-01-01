@@ -43,6 +43,7 @@ void UpdateExplosions(void)
 
     for (; i < 50; i++) {
         if (explosions[i].active) {
+            SDL_ONLY(SceneObject(SCENE_EXPLOSION, i, explosions[i].x, explosions[i].y);)
             switch (explosions[i].active) {
             case 1:
                 if (IsOnScreen(explosions[i].x, explosions[i].y)) {

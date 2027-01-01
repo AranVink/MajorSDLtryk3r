@@ -44,6 +44,7 @@ void ShowInGameMenu(void)
     choice = 0;
     k = 0;
 redraw:
+    SDL_ONLY(ScenePlain();)
     DrawStatusIcon(13, 1, 13, 1);
     if (statusIconKind == 0x14) {
         DrawStatusLine("                 Stryker, What's wrong?", 2);

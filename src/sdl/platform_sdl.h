@@ -34,6 +34,9 @@ typedef uint32_t dword;
 
 #define LOAD_AX(value) ((void)(value))
 
+/* For calls that only the SDL builds make; see platform.h */
+#define SDL_ONLY(code) code
+
 /* ---- ega.c: 256 KB planar EGA ---- */
 
 /* An "EGA pointer" is a 16-bit offset into the A000h segment; like the real
@@ -49,6 +52,48 @@ void EgaWritePort(word port, word value);
 /* Convert the displayed page to 320x200 XRGB8888. Returns false when nothing
    changed since the last call, unless `force`. */
 int  EgaRender(dword *pixels, int force);
+
+/* For scene.c: the displayed page and a 16x16 tile as one colour number per pixel, and
+   the colours that go with the numbers */
+void EgaDecodePage(byte *pixels);
+void EgaDecodeTile(word src, byte *pixels);     /* `src` as for DrawSolidTile() */
+void EgaGetColors(dword *colors);
+int  EgaDisplayPage(void);              /* 0 or 1 */
+int  EgaHasChanged(void);               /* since the last call */
+
+/* ---- scene.c: the playfield, drawn again ---- */
+
+/* What a drawing belongs to. An object is a kind and a slot number. */
+enum { SCENE_NOTHING, SCENE_ACTOR, SCENE_SCENERY, SCENE_TURRET, SCENE_MINI_BOSS, SCENE_CARRIER,
+       SCENE_BULLET, SCENE_SHOT, SCENE_EXPLOSION, SCENE_PLAYER, SCENE_SHIELD, SCENE_KINDS };
+enum { SCENE_BACKDROP, SCENE_BACK, SCENE_FRONT };
+#define SCENE_MAX_SCALE 5
+
+/* Called by the game */
+void SceneBegin(void);                  /* a new frame of a level is going to be drawn */
+void SceneShow(void);                   /* it is now displayed */
+void SceneEnd(void);                    /* the level is over */
+void SceneObject(int kind, int slot, int column, int y);    /* what is drawn next */
+void SceneObjectsDone(void);             /* that was the last object */
+void SceneSuspend(void);                /* do not record what is drawn, until... */
+void SceneLayer(int layer);             /* this map layer has been drawn */
+void SceneHiddenSprite(const byte *src, int x, int y);
+void SceneShutters(int page, int phase);
+void ScenePlain(void);                  /* from now on, a screen that is not a level */
+
+/* Called by ega.c, for everything that is drawn */
+void SceneMasked(int page, const byte *src, int x, int y, int rows, int cols, int isIntensityOnly);
+void SceneSolid(int page, word src, word dst, int cols);
+void SceneGlyph(int page, const byte *src, int x, int y, int rows, int cols, int color, int invert);
+void ScenePlanes(int page, const byte *src, int x, int y, int planeMask, int fill);
+void ScenePattern(int page, int even, int odd, int planeMask);
+void ScenePageShown(void);
+
+/* Called by sdl_main.c. SceneRender() makes a picture of (320 + 2 * wingWidth) * size by
+   200 * size pixels, and returns false if there is no memory for it. */
+int  SceneIsLevel(void);
+int  SceneRender(dword *out, int wingWidth, int size);
+int  SceneCompare(void);                /* TRACE builds: pixels that differ from the EGA's */
 
 /* ---- sdl_main.c: window, events, timer, joystick ---- */
 

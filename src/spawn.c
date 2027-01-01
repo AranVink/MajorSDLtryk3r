@@ -24,6 +24,7 @@ void NewActor(int16 x, int16 y, byte type, byte a4, byte a5, int16 a6, int16 a7,
 
     for (i = 0; i < 40; i++) {
         if (actorClass[i] == 0) {
+            SDL_ONLY(SceneObject(SCENE_ACTOR, i, actorX[i], actorY[i]);)
             actorX[i] = x + 2;
             actorY[i] = y;
             actorType[i] = type;
@@ -80,6 +81,7 @@ void UpdateBackLayerActors(void)
 
     for (i = 0; i < 40; i++) {
         if (actorClass[i] == 9) {
+            SDL_ONLY(SceneObject(SCENE_ACTOR, i, actorX[i], actorY[i]);)
             switch (actorType[i]) {
             case 2:
                 UpdateBackTrackVehicle(i);
@@ -99,6 +101,7 @@ void UpdateCarrierActors(void)
 
     for (i = 0; i < 40; i++) {
         if (actorClass[i] == 10) {
+            SDL_ONLY(SceneObject(SCENE_ACTOR, i, actorX[i], actorY[i]);)
             switch (actorType[i]) {
             case 1:
                 UpdateCarrier(i);
@@ -115,6 +118,7 @@ void UpdateGroundActors(void)
 
     for (i = 0; i < 40; i++) {
         if (actorClass[i] == 1) {
+            SDL_ONLY(SceneObject(SCENE_ACTOR, i, actorX[i], actorY[i]);)
             switch (actorType[i]) {
             case 18: case 19: case 20: case 21:
                 UpdateInvulnerableObject(i);
@@ -196,6 +200,7 @@ void UpdateLowAirActors(void)
 
     for (i = 0; i < 40; i++) {
         if (actorClass[i] == 11) {
+            SDL_ONLY(SceneObject(SCENE_ACTOR, i, actorX[i], actorY[i]);)
             switch (actorType[i]) {
             case 6: case 7: case 8: case 9:
                 UpdateInvulnerableObject(i);
@@ -225,6 +230,7 @@ void UpdateAirActors(void)
 
     for (i = 0; i < 40; i++) {
         if (actorClass[i] == 2) {
+            SDL_ONLY(SceneObject(SCENE_ACTOR, i, actorX[i], actorY[i]);)
             switch (actorType[i]) {
             case 1: case 2:
                 UpdatePathEnemy(i);
@@ -293,6 +299,7 @@ void UpdateOverlayActors(void)
 
     for (i = 0; i < 40; i++) {
         if (actorClass[i] == 3) {
+            SDL_ONLY(SceneObject(SCENE_ACTOR, i, actorX[i], actorY[i]);)
             switch (actorType[i]) {
             case 1:
                 UpdateOverlayObject(i);

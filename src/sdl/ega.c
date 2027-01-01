@@ -89,6 +89,41 @@ static dword PaletteColor(byte reg)
     return 0xff000000u | cga[(reg & 7) | ((reg & 0x10) >> 1)];
 }
 
+void EgaGetColors(dword *colors)
+{
+    int i;
+
+    for (i = 0; i < 16; i++) colors[i] = PaletteColor(paletteRegs[i]);
+}
+
+int EgaDisplayPage(void) { return displayPage & 1; }
+
+int EgaHasChanged(void)
+{
+    int result = isDirty;
+
+    isDirty = 0;
+    return result;
+}
+
+/* `count` bytes of each plane, one colour number per pixel */
+static byte *DecodeBytes(word offset, int count, byte *pixels)
+{
+    int i, bit;
+
+    for (i = 0; i < count; i++, offset++) {
+        for (bit = 7; bit >= 0; bit--) {
+            *pixels++ = ((planes[0][offset] >> bit) & 1) | ((planes[1][offset] >> bit) & 1) << 1 |
+                ((planes[2][offset] >> bit) & 1) << 2 | ((planes[3][offset] >> bit) & 1) << 3;
+        }
+    }
+    return pixels;
+}
+
+void EgaDecodePage(byte *pixels) { DecodeBytes(displayPage * PAGE_SIZE, ROW_BYTES * 200, pixels); }
+
+void EgaDecodeTile(word src, byte *pixels) { DecodeBytes(TILE_BASE + src, 32, pixels); }
+
 int EgaRender(dword *pixels, int force)
 {
     dword colors[16];
@@ -98,7 +133,7 @@ int EgaRender(dword *pixels, int force)
     if (!isDirty && !force) return 0;
     isDirty = 0;
 
-    for (i = 0; i < 16; i++) colors[i] = PaletteColor(paletteRegs[i]);
+    EgaGetColors(colors);
     for (i = 0; i < ROW_BYTES * 200; i++) {
         byte p0 = planes[0][base + i], p1 = planes[1][base + i];
         byte p2 = planes[2][base + i], p3 = planes[3][base + i];
@@ -127,10 +162,9 @@ word EgaPlaneSum(int plane, word base)
  * lowlevel.asm. The comments there describe each routine.
  */
 
-static word PageOffset(void)
-{
-    return (drawPage & 0xff) ? PAGE_SIZE : 0;
-}
+static int CurrentPage(void) { return (drawPage & 0xff) != 0; }
+
+static word PageOffset(void) { return CurrentPage() ? PAGE_SIZE : 0; }
 
 static word ScreenOffset(int16 x, int16 y)
 {
@@ -174,6 +208,7 @@ void SelectActivePage(int16 page)
 {
     displayPage = page & 7;
     isDirty = 1;
+    ScenePageShown();
 }
 
 /* Copy rows first..last of a tile `cols` bytes wide, stored 2 bytes per row. */
@@ -181,6 +216,7 @@ static void CopyTile(word src, word dst, int cols, int first, int last)
 {
     int row, col;
 
+    if (first == 0 && last == 15) SceneSolid(CurrentPage(), src, dst, cols);
     src += TILE_BASE;
     dst += PageOffset();
     for (row = first; row <= last; row++) {
@@ -225,16 +261,19 @@ static void DrawMasked(const byte *src, word dst, int rows, int cols, int firstP
 
 void DrawMaskedTile(byte *src, int16 x, int16 y)
 {
+    SceneMasked(CurrentPage(), src, x, y, 16, 2, 0);
     DrawMasked(src, ScreenOffset(x, y), 16, 2, 0);
 }
 
 void DrawMaskedTileIntensityOnly(byte *src, int16 x, int16 y)
 {
+    SceneMasked(CurrentPage(), src, x, y, 16, 2, 1);
     DrawMasked(src, ScreenOffset(x, y), 16, 2, 3);
 }
 
 void DrawSpriteTile(byte *src, int16 x, int16 y)
 {
+    SceneMasked(CurrentPage(), src, x, y, 8, 1, 0);
     DrawMasked(src, ScreenOffset(x, y), 8, 1, 0);
 }
 
@@ -261,21 +300,25 @@ static void DrawGlyphs(const byte *src, word dst, int rows, int cols, byte color
 
 void DrawGlyph(byte *src, int16 x, int16 y, int16 color)
 {
+    SceneGlyph(CurrentPage(), src, x, y, 8, 1, color, 0);
     DrawGlyphs(src, ScreenOffset(x, y), 8, 1, color, 0);
 }
 
 void DrawGlyphInverse(byte *src, int16 x, int16 y, int16 color)
 {
+    SceneGlyph(CurrentPage(), src, x, y, 8, 1, color, 0xff);
     DrawGlyphs(src, ScreenOffset(x, y), 8, 1, color, 0xff);
 }
 
 void DrawLargeGlyph(byte *src, int16 x, int16 y, int16 color)
 {
+    SceneGlyph(CurrentPage(), src, x, y, 16, 2, color, 0);
     DrawGlyphs(src, ScreenOffset(x, y), 16, 2, color, 0);
 }
 
 void DrawLargeGlyphInverse(byte *src, int16 x, int16 y, int16 color)
 {
+    SceneGlyph(CurrentPage(), src, x, y, 16, 2, color, 0xff);
     DrawGlyphs(src, ScreenOffset(x, y), 16, 2, color, 0xff);
 }
 
@@ -284,6 +327,7 @@ void DrawLargeGlyphColors(byte *src, int16 x, int16 y, int16 planeMask, int16 fi
     word dst = ScreenOffset(x, y);
     int row, col;
 
+    ScenePlanes(CurrentPage(), src, x, y, planeMask, fill);
     for (row = 0; row < 16; row++) {
         for (col = 0; col < 2; col++) {
             bitMask = *src++;
@@ -299,6 +343,7 @@ void FillLargeCell(int16 fill, int16 x, int16 y, int16 planeMask)
     word dst = ScreenOffset(x, y);
     int row, col;
 
+    ScenePlanes(CurrentPage(), NULL, x, y, planeMask, fill);
     SetMapMask(planeMask);
     for (row = 0; row < 16; row++) {
         for (col = 0; col < 2; col++) Exchange(dst + row * ROW_BYTES + col, fill);
@@ -311,6 +356,7 @@ void FillPlayfieldPattern(int16 even, int16 odd, int16 x, int16 y, int16 planeMa
     word dst = ScreenOffset(x, y);
     int row, col;
 
+    ScenePattern(CurrentPage(), even, odd, planeMask);
     bitMask = 0xff;
     SetMapMask(planeMask);
     for (row = 0; row < 160; row++) {

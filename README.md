@@ -88,6 +88,7 @@ blocks that these builds skip.
 |-----------------------|-----------------------------------------------------------------|
 | `src/*.c`, `src/*.h`  | the game                                                        |
 | `src/sdl/ega.c`       | the EGA's planes, latches and write modes, and the drawing routines |
+| `src/sdl/scene.c`     | records what a level draws, and draws it again                  |
 | `src/sdl/sdl_sound.c` | AdLib, Sound Blaster (ADPCM) and PC speaker, mixed into one stream |
 | `src/sdl/sdl_main.c`  | window, timing, keyboard, gamepad, options                      |
 | `src/sdl/dosrtl.c`    | Turbo C library functions the game relies on: files, `rand()`   |
@@ -111,7 +112,8 @@ Rules for changing the game code:
 This needs all three episodes and takes under a minute. It runs the menus with
 AddressSanitizer and UBSan. Then it plays all 12 recorded demos and all 36 levels, and
 compares every frame with checksums of what the DOS version did: about 300 variables
-per frame, and the video memory every 16th frame.
+per frame, and the video memory every 16th frame. It also checks that `scene.c` draws what the
+EGA would.
 
 [GitHub Actions](.github/workflows/build.yml) builds both versions for every push to `main`, tag
 and pull request. It has no game data, so it only checks that the programs start. Run

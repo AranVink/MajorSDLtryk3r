@@ -43,6 +43,7 @@ void DrawSceneryObjects(void)
 
     for (i = 0; i < 20; i++) {
         if (sceneryKind[i] != 0) {
+            SDL_ONLY(SceneObject(SCENE_SCENERY, i, sceneryX[i], sceneryY[i]);)
             switch (sceneryKind[i]) {
             case 1:
                 if (IsOnScreen(sceneryX[i], sceneryY[i])) {
@@ -278,6 +279,7 @@ void UpdateTurrets(void)
 
     for (i = 0; i < 10; i++) {
         if (turrets[i].active != 0) {
+            SDL_ONLY(SceneObject(SCENE_TURRET, i, turrets[i].x, turrets[i].y);)
             switch (turrets[i].active) {
             case 1:
                 if (IsFrontLayerRow(turrets[i].x, turrets[i].y)) {
@@ -348,6 +350,7 @@ int16 UpdateMiniBoss(void)
     if (miniBossFrame > 15) miniBossFrame = 0;
 
     if (miniBossState == 0) return 0;
+    SDL_ONLY(SceneObject(SCENE_MINI_BOSS, 0, miniBossX, miniBossY);)
 
     switch (miniBossState) {
     case 1:
