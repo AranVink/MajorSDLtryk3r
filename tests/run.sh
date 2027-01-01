@@ -6,9 +6,12 @@
 #      game, save a game, play on, quit.
 #   2. aspect: the "Aspect Ratio" option changes the picture's shape and is saved.
 #   3. smooth: "Smooth Motion" is on, changes and is saved, and moves things between two frames.
-#   4. traces: play all 12 demos and all 36 levels, and compare every frame's game
+#   4. quicksave: F9 brings back the moment of F5, from the level and from the main menu.
+#   5. traces: play all 12 demos and all 36 levels, and compare every frame's game
 #      state and video memory with what the DOS build did (dos-trace.sha256; see
 #      src/trace.c). Every 16th frame, scene.c has to draw the same picture as the EGA.
+#   6. rewind: play some of these again, going back 40 frames with a quick save every
+#      200 frames. The game state must come out the same.
 #
 # usage: tests/run.sh DATA_DIR
 set -u
@@ -59,20 +62,49 @@ smooth() {
         [ "$(sha256sum [abc]-0.bmp | cut -c1-64 | sort -u | wc -l)" -le 2 ]
 }
 
+# The save and the load come at different times within a frame: allow for a frame more or less.
+is_saved() {
+    local i
+    for i in 1 2 3; do python3 "$ROOT/tests/same-playfield.py" saved$i.bmp "$1" && return 0; done
+    return 1
+}
+
+quicksave() {
+    mkdir -p "$OUT/quicksave/save"; cd "$OUT/quicksave" || return 1
+    ASAN_OPTIONS=detect_leaks=0 STRYKORE_SCRIPT=$ROOT/tests/quicksave.txt \
+        timeout -s KILL 60 "$ROOT/build/asan/strykore" --data "$DATA" --save save > out.txt 2>&1 || return 1
+    ! grep -E 'runtime error|ERROR' out.txt && [ -s save/quick.ms ] &&
+        is_saved loaded.bmp && is_saved frommenu.bmp && ! is_saved later.bmp && ! is_saved menu.bmp
+}
+
 trace() {   # EXPECTED_SHA256 NAME
     mkdir -p "$OUT/$2/save"; cd "$OUT/$2" || return 1
     TRACE=$2 TRACE_SCENE=16 timeout -s KILL 60 "$ROOT/build/trace/strykore" --data "$DATA" --save save > out.txt 2>&1
     if [ "$(sha256sum < TRACE.BIN | cut -d' ' -f1)" = "$1" ] && ! grep '^scene' out.txt; then echo "ok   trace $2"
     else echo "FAIL trace $2 ($OUT/$2/TRACE.BIN)"; return 1; fi
 }
-export -f trace; export ROOT DATA OUT
+
+rewind() {  # NAME
+    local mode
+    for mode in plain rewind; do
+        mkdir -p "$OUT/$1-$mode/save"; cd "$OUT/$1-$mode" || return 1
+        [ $mode = plain ] || export TRACE_QUICK=1
+        TRACE=$1 TRACE_NO_VIDEO=1 timeout -s KILL 60 "$ROOT/build/trace/strykore" --data "$DATA" --save save > out.txt 2>&1
+    done
+    if [ -s TRACE.BIN ] && grep -q loaded out.txt && ! grep 'cannot load' out.txt && cmp TRACE.BIN "../$1-plain/TRACE.BIN"; then echo "ok   rewind $1"
+    else echo "FAIL rewind $1 ($OUT/$1-rewind)"; return 1; fi
+}
+export -f trace rewind; export ROOT DATA OUT
 
 (menus) & menus=$!
 (aspect) & aspect=$!
 (smooth) & smooth=$!
+(quicksave) & quicksave=$!
 if wait $menus; then echo "ok   menus"; else echo "FAIL menus ($OUT/menus/out.txt)"; failed=1; fi
 if wait $aspect; then echo "ok   aspect"; else echo "FAIL aspect ($OUT/aspect/out.txt)"; failed=1; fi
 if wait $smooth; then echo "ok   smooth"; else echo "FAIL smooth ($OUT/smooth/out.txt)"; failed=1; fi
+if wait $quicksave; then echo "ok   quicksave"; else echo "FAIL quicksave ($OUT/quicksave/out.txt)"; failed=1; fi
 xargs -P "$JOBS" -n 2 bash -c 'trace "$0" "$1"' < "$ROOT/tests/dos-trace.sha256" || failed=1
+printf '%s\n' D1 L00-02 L09-11 L33-35 | xargs -P "$JOBS" -n 1 bash -c 'rewind "$0"' || failed=1
 [ $failed -eq 0 ] && echo "all tests passed"
 exit $failed

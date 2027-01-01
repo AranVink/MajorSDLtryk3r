@@ -97,6 +97,18 @@ int  SceneIsMoving(void);
 int  SceneRender(dword *out, int wingWidth, int size, int isSmooth);
 int  SceneCompare(void);                /* TRACE builds: pixels that differ from the EGA's */
 
+/* ---- quicksave.c ---- */
+#define SCANCODE_QUICK_SAVE 0x3f        /* F5 */
+#define SCANCODE_QUICK_LOAD 0x43        /* F9 */
+int  QuickKey(byte code);               /* true: the key was for a quick save or load */
+void QuickAllow(int enabled);           /* while the game waits for its next frame */
+void QuickUpdate(void);
+void QuickReset(void);
+void QuickEndMessage(void);
+int  QuickSave(void);
+int  QuickSaveExists(void);             /* and is good */
+int  QuickLoad(void);
+
 /* ---- sdl_main.c: window, events, timer, joystick ---- */
 
 /* Call in every loop that waits for a key, a button or gameTickCount. It
@@ -165,9 +177,12 @@ int32 DosFilelength(int fd);
 void *DosFarcalloc(dword count, dword size);
 int16 DosRand(void);
 void  DosSrand(word seed);
+dword DosGetRandSeed(void);
+void  DosSetRandSeed(dword seed);
 char *DosUltoa(dword value, byte *text, int radix);
 char *DosStrupr(char *text);
 void  DosSetPaths(const char *dataDir, const char *saveDir);
+int   DosReplaceSave(const char *from, const char *to);     /* rename a saved file */
 int   DosFindData(const char *name);    /* is `name` in the data directory? */
 
 #define fopen(name, mode)       DosFopen(name, mode)

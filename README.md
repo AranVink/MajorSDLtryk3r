@@ -46,6 +46,8 @@ says otherwise. They have the DOS game's format. To continue DOS saves, copy
 | Ctrl          | A, X or right shoulder    | Fire                 |
 | Space         | B, Y or left shoulder     | Bomb                 |
 | F1            |                           | Help menu, save game |
+| F5            |                           | Quick save           |
+| F9            |                           | Quick load, also in the main menu |
 | Esc           | Back                      | Quit, go back        |
 | Enter         | Start                     | Select               |
 | P, S, M       |                           | Pause, sound, music  |
@@ -53,6 +55,13 @@ says otherwise. They have the DOS game's format. To continue DOS saves, copy
 
 Fire was Alt in the DOS game. Here it starts out as Ctrl, because many desktops take
 Alt+Space (fire and bomb) for themselves. Change the keys under Game Options.
+
+### Quick saves
+
+F5 saves the game at that moment, in the middle of a level, and F9 goes back to it. There is one
+quick save, `quick.ms` in the save directory, apart from the saved games of the Help menu, which
+start at the beginning of a level. It keeps working after you leave the game. It does not work
+while the ship explodes or at the end of a level.
 
 ### Smooth motion
 
@@ -96,6 +105,7 @@ blocks that these builds skip.
 | `src/*.c`, `src/*.h`  | the game                                                        |
 | `src/sdl/ega.c`       | the EGA's planes, latches and write modes, and the drawing routines |
 | `src/sdl/scene.c`     | records what a level draws, and draws it again                  |
+| `src/sdl/quicksave.c` | quick saves                                                     |
 | `src/sdl/sdl_sound.c` | AdLib, Sound Blaster (ADPCM) and PC speaker, mixed into one stream |
 | `src/sdl/sdl_main.c`  | window, timing, keyboard, gamepad, options                      |
 | `src/sdl/dosrtl.c`    | Turbo C library functions the game relies on: files, `rand()`   |
@@ -109,6 +119,7 @@ Rules for changing the game code:
   `int` or `long`.
 * Every loop that waits for a key or the clock must call `IDLE()`. That is where
   keys, ticks and frames happen, and without it the loop hangs.
+* A new variable that a level depends on has to be in the list in `src/sdl/quicksave.c`, too.
 * The timer and Sound Blaster interrupt handlers run on SDL's audio thread.
   `disable()` and `enable()` keep them out.
 
@@ -116,11 +127,11 @@ Rules for changing the game code:
 
     make test DATA=/path/to/major-stryker
 
-This needs all three episodes and takes under a minute. It runs the menus with
-AddressSanitizer and UBSan. Then it plays all 12 recorded demos and all 36 levels, and
+This needs all three episodes and takes under a minute. It runs the menus and
+quick saves with AddressSanitizer and UBSan. Then it plays all 12 recorded demos and all 36 levels, and
 compares every frame with checksums of what the DOS version did: about 300 variables
 per frame, and the video memory every 16th frame. It also checks that `scene.c` draws what the
-EGA would.
+EGA would, and that a level goes on the same way after a quick load.
 
 [GitHub Actions](.github/workflows/build.yml) builds both versions for every push to `main`, tag
 and pull request. It has no game data, so it only checks that the programs start. Run
@@ -130,6 +141,7 @@ and pull request. It has no game data, so it only checks that the programs start
 
 * Fire is Ctrl by default.
 * Levels move smoothly, unless you turn that off.
+* F5 and F9 are for quick saves. The other function keys still open the help menu.
 * There is no pause to read the startup messages, and the closing text screen is printed on
   the terminal.
 * A gamepad works without calibration.

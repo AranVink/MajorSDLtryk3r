@@ -136,6 +136,7 @@ static byte ToPCScancode(SDL_Scancode code)
 
 static void QueueKey(byte code)
 {
+    if (QuickKey(code)) return;
     if (code == 0 || (code & 0x7f) == 0 || keyHead - keyTail >= KEY_QUEUE_SIZE) return;
     keyQueue[keyHead++ % KEY_QUEUE_SIZE] = code;
 }
