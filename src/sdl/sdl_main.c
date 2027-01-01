@@ -29,6 +29,7 @@ __declspec(dllimport) int __stdcall AttachConsole(unsigned long pid);
 #define FRAME_NS        (SDL_NS_PER_SECOND / 70)    /* the EGA's refresh rate */
 #define MAX_LAG_NS      (SDL_NS_PER_SECOND / 5)
 #define KEY_QUEUE_SIZE  64
+#define MAX_WING        128     /* playfield added on each side, at most */
 
 static SDL_Window   *window = NULL;
 static SDL_Renderer *renderer = NULL;
@@ -39,6 +40,7 @@ static int  isFullscreen = 0;
 static int  windowScale = 3;
 static int  textureW = 0, textureH = 0;
 static int  isAspectCorrected = 1;
+static int  isWidescreen = 0;
 static int  isSmooth = 1;
 static int  needsRedraw = 1;
 
@@ -249,11 +251,36 @@ static void PollEvents(void)
  * wide. With the correction on, the picture is the largest 4:3 one that fits, in
  * steps of 8 pixels. With it off, pixels are square, at the largest whole scale.
  * These are RigelEngine's rules for its "Aspect ratio correction" option.
+ *
+ * A wide picture has `*wing` more pixels on both sides, as many as fit. Without room for
+ * any, or with `wing` NULL, it is the usual one.
  */
-static SDL_FRect PictureArea(int width, int height)
+static SDL_FRect PictureArea(int width, int height, int *wing)
 {
     SDL_FRect area;
 
+    if (wing != NULL) {
+        float unit;             /* the size of a pixel, sideways */
+        int rows;
+
+        if (isAspectCorrected) {
+            rows = height - height % 8;
+            unit = rows / 240.0f;
+        } else {
+            unit = SDL_min(width / SCREEN_W, height / SCREEN_H);
+            rows = SCREEN_H * unit;
+        }
+        *wing = unit > 0 ? SDL_clamp(((int)(width / unit) - SCREEN_W) / 2, 0, MAX_WING) : 0;
+        if (*wing > 0) {
+            area.w = SDL_roundf((SCREEN_W + 2 * *wing) * unit);
+            /* Rather a bit wider pixels than thin black bars */
+            if (isAspectCorrected && width - area.w < 2 * unit) area.w = width;
+            area.h = rows;
+            area.x = SDL_floorf((width - area.w) / 2);
+            area.y = SDL_floorf((height - area.h) / 2);
+            return area;
+        }
+    }
     if (isAspectCorrected) {
         if (width * 3 > height * 4) {
             area.h = SDL_max(height - height % 8, 1);
@@ -275,6 +302,9 @@ static SDL_FRect PictureArea(int width, int height)
     return area;
 }
 
+/* 16:9 or 4:3 */
+static int WindowWidth(int height, int isWide) { return isWide ? height * 16 / 9 : height * 4 / 3; }
+
 /* Follow the display for smooth motion. The game itself needs no more than the EGA. */
 static void SetFrameRate(void)
 {
@@ -295,6 +325,7 @@ static void SaveDisplaySettings(void)
     needsRedraw = 1;
     if (fp == NULL) return;
     fprintf(fp, "aspect_correction %d\r\n", isAspectCorrected);
+    fprintf(fp, "widescreen %d\r\n", isWidescreen);
     fprintf(fp, "smooth_motion %d\r\n", isSmooth);
     fclose(fp);
 }
@@ -303,6 +334,20 @@ void PlatformSetAspectCorrection(int enabled)
 {
     isAspectCorrected = enabled;
     SaveDisplaySettings();
+}
+
+int PlatformGetWidescreen(void) { return isWidescreen; }
+
+/* A window that still has the shape of the other setting changes with it. */
+void PlatformSetWidescreen(int enabled)
+{
+    int width, height;
+
+    isWidescreen = enabled;
+    SaveDisplaySettings();
+    if (window == NULL || (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) return;
+    SDL_GetWindowSize(window, &width, &height);
+    if (abs(width - WindowWidth(height, !enabled)) <= 2) SDL_SetWindowSize(window, WindowWidth(height, enabled), height);
 }
 
 int PlatformGetSmoothMotion(void) { return isSmooth; }
@@ -323,6 +368,7 @@ static void LoadDisplaySettings(void)
     if (fp == NULL) return;
     while (fscanf(fp, "%31s %d", name, &value) == 2) {
         if (strcmp(name, "aspect_correction") == 0) isAspectCorrected = value != 0;
+        if (strcmp(name, "widescreen") == 0) isWidescreen = value != 0;
         if (strcmp(name, "smooth_motion") == 0) isSmooth = value != 0;
     }
     fclose(fp);
@@ -340,17 +386,17 @@ static int PrepareTexture(int width, int height)
 #if SDL_VERSION_ATLEAST(3, 4, 0)
     SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_PIXELART);
 #else
-    SDL_SetTextureScaleMode(texture, width > SCREEN_W ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(texture, width > SCREEN_W + 2 * MAX_WING ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 #endif
     return 1;
 }
 
-/* Draw a frame of a level, `size` times as large, into the texture. */
-static int DrawScene(int size)
+/* Draw a frame of a level, wide or smooth or both, straight into the texture. */
+static int DrawScene(int wing, int size)
 {
     static dword *pixels = NULL;
     static size_t allocated = 0;
-    size_t needed = (size_t)SCREEN_W * SCREEN_H * size * size * sizeof(dword);
+    size_t needed = (size_t)(SCREEN_W + 2 * wing) * SCREEN_H * size * size * sizeof(dword);
 
     if (needed > allocated) {
         free(pixels);
@@ -358,25 +404,28 @@ static int DrawScene(int size)
         allocated = pixels != NULL ? needed : 0;
         if (pixels == NULL) return 0;
     }
-    if (!SceneRender(pixels, 0, size, 1) || !PrepareTexture(SCREEN_W * size, SCREEN_H * size)) return 0;
-    return SDL_UpdateTexture(texture, NULL, pixels, SCREEN_W * size * sizeof(dword));
+    if (!SceneRender(pixels, wing, size, isSmooth)) return 0;
+    if (!PrepareTexture((SCREEN_W + 2 * wing) * size, SCREEN_H * size)) return 0;
+    return SDL_UpdateTexture(texture, NULL, pixels, (SCREEN_W + 2 * wing) * size * sizeof(dword));
 }
 
 /* Returns false if the picture is the same as before. */
 static int Present(void)
 {
     static dword pixels[SCREEN_W * SCREEN_H];
-    int isScene = isSmooth && SceneIsLevel();
+    int isScene = SceneIsLevel() && (isWidescreen || isSmooth);
 
     if (renderer == NULL) return 0;
-    if (EgaHasChanged() || (isScene && SceneIsMoving())) needsRedraw = 1;
+    if (EgaHasChanged() || (isScene && isSmooth && SceneIsMoving())) needsRedraw = 1;
     if (needsRedraw) {
         SDL_FRect area;
-        int width, height;
+        int width, height, wing = 0;
 
         SDL_GetRenderOutputSize(renderer, &width, &height);
-        area = PictureArea(width, height);
-        if (!isScene || !DrawScene(SDL_clamp(((int)area.h + SCREEN_H - 1) / SCREEN_H, 2, SCENE_MAX_SCALE))) {
+        area = PictureArea(width, height, isScene && isWidescreen ? &wing : NULL);
+        if (isScene && wing == 0 && !isSmooth) isScene = 0;
+        if (!isScene || !DrawScene(wing, isSmooth ? SDL_clamp(((int)area.h + SCREEN_H - 1) / SCREEN_H, 2, SCENE_MAX_SCALE) : 1)) {
+            area = PictureArea(width, height, NULL);
             EgaRender(pixels, 1);
             if (!PrepareTexture(SCREEN_W, SCREEN_H)) return 0;
             SDL_UpdateTexture(texture, NULL, pixels, SCREEN_W * sizeof(dword));
@@ -393,7 +442,7 @@ static int Present(void)
 void PlatformStartVideo(void)
 {
     if (window != NULL) return;
-    if (!SDL_CreateWindowAndRenderer("Major Stryker", SCREEN_W * windowScale, 240 * windowScale,
+    if (!SDL_CreateWindowAndRenderer("Major Stryker", WindowWidth(240 * windowScale, isWidescreen), 240 * windowScale,
             SDL_WINDOW_RESIZABLE | (isFullscreen ? SDL_WINDOW_FULLSCREEN : 0), &window, &renderer)) {
         PlatformError("Cannot open a window.");
         exit(1);
@@ -555,7 +604,7 @@ static void Usage(void)
         "  --data DIR      directory with the VOLUMExy.MSx files\n"
         "  --save DIR      directory for high scores, saved games and settings\n"
         "  --fullscreen    start in full screen (Alt+Enter switches)\n"
-        "  --scale N       window size, N x 320 by N x 240 (default 3)\n"
+        "  --scale N       window height, N x 240 (default 3)\n"
         "  --help          show this help\n");
 }
 

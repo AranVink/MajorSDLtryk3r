@@ -20,4 +20,6 @@
 13700 window a.bmp
 13702 window b.bmp
 13704 window c.bmp
-13706 quit -
+13710 size 1600x1000
+13720 window level.bmp
+13730 quit -

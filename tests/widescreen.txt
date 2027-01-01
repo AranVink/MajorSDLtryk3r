@@ -1,0 +1,8 @@
+40 key 1c
+4500 key 39
+4900 key 22
+5310 window off.bmp
+5340 key 11
+5700 window on.bmp
+5710 key 01
+6110 quit -

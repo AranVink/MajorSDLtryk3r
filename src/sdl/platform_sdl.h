@@ -130,6 +130,9 @@ void PlatformError(const char *message);    /* tell the player, also without a t
 /* 4:3 picture, as on an EGA monitor (the default), or square pixels */
 int  PlatformGetAspectCorrection(void);
 void PlatformSetAspectCorrection(int enabled);
+/* Fill a wide window during the levels (not the default) */
+int  PlatformGetWidescreen(void);
+void PlatformSetWidescreen(int enabled);
 /* Move everything at the display's frame rate (the default) */
 int  PlatformGetSmoothMotion(void);
 void PlatformSetSmoothMotion(int enabled);
