@@ -34,6 +34,9 @@ typedef uint32_t dword;
 
 #define LOAD_AX(value) ((void)(value))
 
+/* For calls that only the SDL builds make; see platform.h */
+#define SDL_ONLY(code) code
+
 /* ---- ega.c: 256 KB planar EGA ---- */
 
 /* An "EGA pointer" is a 16-bit offset into the A000h segment; like the real
@@ -49,6 +52,18 @@ void EgaWritePort(word port, word value);
 /* Convert the displayed page to 320x200 XRGB8888. Returns false when nothing
    changed since the last call, unless `force`. */
 int  EgaRender(dword *pixels, int force);
+
+/* ---- quicksave.c ---- */
+#define SCANCODE_QUICK_SAVE 0x3f        /* F5 */
+#define SCANCODE_QUICK_LOAD 0x43        /* F9 */
+int  QuickKey(byte code);               /* true: the key was for a quick save or load */
+void QuickAllow(int enabled);           /* while the game waits for its next frame */
+void QuickUpdate(void);
+void QuickReset(void);
+void QuickEndMessage(void);
+int  QuickSave(void);
+int  QuickSaveExists(void);             /* and is good */
+int  QuickLoad(void);
 
 /* ---- sdl_main.c: window, events, timer, joystick ---- */
 
@@ -114,9 +129,12 @@ int32 DosFilelength(int fd);
 void *DosFarcalloc(dword count, dword size);
 int16 DosRand(void);
 void  DosSrand(word seed);
+dword DosGetRandSeed(void);
+void  DosSetRandSeed(dword seed);
 char *DosUltoa(dword value, byte *text, int radix);
 char *DosStrupr(char *text);
 void  DosSetPaths(const char *dataDir, const char *saveDir);
+int   DosReplaceSave(const char *from, const char *to);     /* rename a saved file */
 int   DosFindData(const char *name);    /* is `name` in the data directory? */
 
 #define fopen(name, mode)       DosFopen(name, mode)

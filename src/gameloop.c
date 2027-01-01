@@ -20,6 +20,10 @@ Included by unit1.c (module 1135); see there.
 #ifdef TRACE
 void TraceFrame(void);
 void TraceRun(void);
+void TraceQuickSave(void);
+#endif
+#ifdef PLATFORM_SDL
+byte isQuickLoadChosen = 0;
 #endif
 
 /* 0B59A: "Good luck, Major Stryker." */
@@ -131,6 +135,13 @@ void GameLoop(void)
     register int16 j = 11;
 
 top:
+#ifdef PLATFORM_SDL
+    QuickReset();
+    if (isQuickLoadChosen) {            /* in the main menu */
+        isQuickLoadChosen = 0;
+        if (QuickLoad()) goto frames;
+    }
+#endif
     if (restoreSlot != 20) LoadGameState(restoreSlot);
     isInLevel = 1;
     if (isNewGame == 1) {
@@ -205,7 +216,16 @@ level:
     ShowLevelStartMessage();
     if (statusIconKind == 20) ShowLevelIntro();
 
+#ifdef PLATFORM_SDL
+frames:
+#endif
     while (levelExitState != 1000 && restoreSlot == 20 && isGameOver == 0) {
+#ifdef PLATFORM_SDL
+#ifdef TRACE
+        TraceQuickSave();
+#endif
+        QuickUpdate();
+#endif
         frameMod13++;
         if (frameMod13 > 12) {
             frameMod13 = 0;
@@ -235,8 +255,10 @@ level:
 #ifdef TRACE
         TraceFrame();
 #endif
+        SDL_ONLY(QuickAllow(1);)
         while (gameTickCount < frameDelay)
             IDLE();  /* VOID */
+        SDL_ONLY(QuickAllow(0);)
         frameDelay = j;
         gameTickCount = 0;
         j = 1;
@@ -351,6 +373,7 @@ level:
                 }
                 if ((lastScancode == SCANCODE_ESC || lastScancode == SCANCODE_Q) &&
                     demoState != 2 && exitFadeStep == 0) {
+                    SDL_ONLY(QuickEndMessage();)
                     ShowPlayfieldMessage(" QUIT GAME Y/N? ", 10);
                     SelectActivePage(drawPageNumber);
                     outport(0x3ce, 0x105);
@@ -385,6 +408,7 @@ level:
                         IDLE();  /* VOID */
                 }
                 if (isKeyTab == 0 && lastScancode == SCANCODE_P) {
+                    SDL_ONLY(QuickEndMessage();)
                     SelectActivePage(drawPageNumber);
                     outport(0x3ce, 0x105);
                     DrawStatusIcon(13, 1, 13, 1);

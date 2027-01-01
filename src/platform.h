@@ -69,6 +69,10 @@ void TraceIdle(void);      /* trace.c */
 /* A string literal that the game writes to. Turbo C's literals are writable. */
 #define MUTABLE_STRING(size, str) str
 
+/* For calls that only the SDL builds make. No semicolon after it: DOS must see
+   nothing at all. */
+#define SDL_ONLY(code)
+
 /* C does not say which argument is worked out first. When both use rand(), it matters:
    Turbo C starts with the last one. */
 #define NEW_EXPLOSION_AT_RANDOM(x, y, kind) NewExplosion(x, y, kind)

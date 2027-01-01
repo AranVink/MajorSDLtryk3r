@@ -34,6 +34,7 @@ static word varCount, changeCount;
 static word traceFrame;
 static int16 isTraceRunning = 0;
 static int16 isLevelTrace = 0;
+static int16 quickState = 0;            /* TraceQuickSave(): 1 = saved, 2 = loaded */
 static dword inputSeed;
 
 /* What every IDLE() does: let any wait end, and press Enter. */
@@ -178,8 +179,11 @@ void TraceFrame(void)
         TraceBytes((byte far *)queuedB, 100 * sizeof(QueuedActor));
         TraceBytes((byte far *)mapData, 33528u);
         TraceBytes((byte far *)tileAttributes, 500);
-        for (i = 0; i < 4; i++) TraceValue(PageSum(i, 0));
-        for (i = 0; i < 4; i++) TraceValue(PageSum(i, 0x2000));
+#ifdef PLATFORM_SDL
+        /* A quick load may give the monitor's noise another phase, which nothing depends on. */
+        if (getenv("TRACE_NO_VIDEO") == NULL)
+#endif
+        for (i = 0; i < 8; i++) TraceValue(PageSum(i % 4, i < 4 ? 0 : 0x2000));
     }
     fwrite(&changeCount, 2, 1, traceFile);
     fwrite(changes, 2, changeCount, traceFile);
@@ -190,6 +194,54 @@ void TraceFrame(void)
     }
     gameTickCount = 1000;
 }
+
+#ifdef PLATFORM_SDL
+/* Called by GameLoop before every frame. With TRACE_QUICK set: every 200 frames, make a
+   quick save, play 40 frames, load it, and write these 40 frames again. The trace must
+   come out the same as without. */
+void TraceQuickSave(void)
+{
+    static word savedValue[MAX_VARS];
+    static int32 position;
+    static int16 inputPos, holdCount;
+    static byte keys[6];
+    static word inputBits;
+
+    if (!isTraceRunning || getenv("TRACE_QUICK") == NULL) return;
+    if (traceFrame % 200 == 53 && quickState == 0 && !isLevelEnding && QuickSave()) {
+        quickState = 1;
+        memcpy(savedValue, lastValue, sizeof(lastValue));
+        position = ftell(traceFile);
+        inputPos = demoInputPos;
+        holdCount = demoHoldCount;
+        inputBits = demoInputBits;
+        keys[0] = isNorthKeyDown;
+        keys[1] = isSouthKeyDown;
+        keys[2] = isWestKeyDown;
+        keys[3] = isEastKeyDown;
+        keys[4] = isFireKeyDown;
+        keys[5] = isBombKeyDown;
+    } else if (traceFrame % 200 == 93 && quickState == 1) {
+        if (!QuickLoad()) printf("quick: cannot load\n");
+        else printf("quick: loaded in level %d\n", levelNum);
+        quickState = 2;
+        traceFrame -= 40;
+        memcpy(lastValue, savedValue, sizeof(lastValue));
+        fseek(traceFile, position, SEEK_SET);
+        demoInputPos = inputPos;
+        demoHoldCount = holdCount;
+        demoInputBits = inputBits;
+        isNorthKeyDown = keys[0];
+        isSouthKeyDown = keys[1];
+        isWestKeyDown = keys[2];
+        isEastKeyDown = keys[3];
+        isFireKeyDown = keys[4];
+        isBombKeyDown = keys[5];
+    } else if (traceFrame % 200 == 100) {
+        quickState = 0;
+    }
+}
+#endif
 
 static word InputRandom(word n)
 {
@@ -219,6 +271,7 @@ static void TraceLevel(void)
     fwrite(&marker, 2, 1, traceFile);
     memset(lastValue, 0, sizeof(lastValue));
     traceFrame = 0;
+    quickState = 0;
     demoInputPos = 0;
     isGameOver = 0;
     isNewGame = 1;

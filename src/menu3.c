@@ -297,6 +297,14 @@ void TitleLoop(void)
             isMissionSelectCancelled = 0;
             mainMenuRow = 7;
         }
+#ifdef PLATFORM_SDL
+        if (lastScancode == SCANCODE_QUICK_LOAD && QuickSaveExists()) {
+            isQuickLoadChosen = 1;
+            GameLoop();
+            frameCount = 1;
+            n = 10000;
+        }
+#endif
         if (choice == 8) {
             ShowStory();
             frameCount = 0;

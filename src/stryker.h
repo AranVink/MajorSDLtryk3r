@@ -419,6 +419,9 @@ extern word curtainColor;               /* ds:0C32 [g_0c32, medium]: curtain
                                            colour */
 extern byte isGameOverSoundPlayed;      /* ds:0C62 [g_0c62, high]: the game
                                            over sound was started */
+#ifdef PLATFORM_SDL
+extern byte isQuickLoadChosen;          /* load the quick save, see GameLoop() */
+#endif
 extern byte isGameOver;                 /* ds:00DA [g_00da, high]: the
                                            player has no lives left (also
                                            set by RESTART LEVEL) */
