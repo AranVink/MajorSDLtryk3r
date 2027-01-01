@@ -94,6 +94,13 @@ void TraceFrame(void)
     int16 i;
 
     if (!isTraceRunning) return;
+#ifdef PLATFORM_SDL
+    /* Every nth frame: does the recorded scene look like the EGA's picture? */
+    if (getenv("TRACE_SCENE") != NULL && traceFrame % atoi(getenv("TRACE_SCENE")) == 0) {
+        i = SceneCompare();
+        if (i != 0) printf("scene: level %d frame %d: %d pixels differ\n", levelNum, traceFrame, i);
+    }
+#endif
     lastScancode = 0;
     varCount = 0;
     changeCount = 0;

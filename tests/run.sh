@@ -5,9 +5,10 @@
 #   1. menus: a scripted run with AddressSanitizer and UBSan: title, menu, new
 #      game, save a game, play on, quit.
 #   2. aspect: the "Aspect Ratio" option changes the picture's shape and is saved.
-#   3. traces: play all 12 demos and all 36 levels, and compare every frame's game
+#   3. smooth: "Smooth Motion" is on, changes and is saved, and moves things between two frames.
+#   4. traces: play all 12 demos and all 36 levels, and compare every frame's game
 #      state and video memory with what the DOS build did (dos-trace.sha256; see
-#      src/trace.c).
+#      src/trace.c). Every 16th frame, scene.c has to draw the same picture as the EGA.
 #
 # usage: tests/run.sh DATA_DIR
 set -u
@@ -41,18 +42,37 @@ aspect() {
         [ "$(python3 "$ROOT/tests/picture-area.py" off.bmp)" = 960x600+160+60 ]
 }
 
+smooth() {
+    local i shot
+    mkdir -p "$OUT/smooth/save" "$OUT/smooth/level"; cd "$OUT/smooth" || return 1
+    ASAN_OPTIONS=detect_leaks=0 SDL_RENDER_DRIVER=software STRYKORE_SCRIPT=$ROOT/tests/smooth.txt \
+        timeout -s KILL 60 "$ROOT/build/asan/strykore" --data "$DATA" --save save > out.txt 2>&1 || return 1
+    for i in 0 1; do
+        echo "smooth_motion $i" > level/display.ms
+        ASAN_OPTIONS=detect_leaks=0 SDL_RENDER_DRIVER=software STRYKORE_SCRIPT=$ROOT/tests/level.txt \
+            timeout -s KILL 60 "$ROOT/build/asan/strykore" --data "$DATA" --save level >> out.txt 2>&1 || return 1
+        for shot in a b c; do mv $shot.bmp $shot-$i.bmp; done
+    done
+    ! grep -E 'runtime error|ERROR' out.txt &&
+        [ "$(tr -d '\r' < save/display.ms)" = $'aspect_correction 1\nsmooth_motion 0' ] &&
+        [ "$(sha256sum [abc]-1.bmp | cut -c1-64 | sort -u | wc -l)" -eq 3 ] &&
+        [ "$(sha256sum [abc]-0.bmp | cut -c1-64 | sort -u | wc -l)" -le 2 ]
+}
+
 trace() {   # EXPECTED_SHA256 NAME
     mkdir -p "$OUT/$2/save"; cd "$OUT/$2" || return 1
-    TRACE=$2 timeout -s KILL 60 "$ROOT/build/trace/strykore" --data "$DATA" --save save > out.txt 2>&1
-    if [ "$(sha256sum < TRACE.BIN | cut -d' ' -f1)" = "$1" ]; then echo "ok   trace $2"
+    TRACE=$2 TRACE_SCENE=16 timeout -s KILL 60 "$ROOT/build/trace/strykore" --data "$DATA" --save save > out.txt 2>&1
+    if [ "$(sha256sum < TRACE.BIN | cut -d' ' -f1)" = "$1" ] && ! grep '^scene' out.txt; then echo "ok   trace $2"
     else echo "FAIL trace $2 ($OUT/$2/TRACE.BIN)"; return 1; fi
 }
 export -f trace; export ROOT DATA OUT
 
 (menus) & menus=$!
 (aspect) & aspect=$!
+(smooth) & smooth=$!
 if wait $menus; then echo "ok   menus"; else echo "FAIL menus ($OUT/menus/out.txt)"; failed=1; fi
 if wait $aspect; then echo "ok   aspect"; else echo "FAIL aspect ($OUT/aspect/out.txt)"; failed=1; fi
+if wait $smooth; then echo "ok   smooth"; else echo "FAIL smooth ($OUT/smooth/out.txt)"; failed=1; fi
 xargs -P "$JOBS" -n 2 bash -c 'trace "$0" "$1"' < "$ROOT/tests/dos-trace.sha256" || failed=1
 [ $failed -eq 0 ] && echo "all tests passed"
 exit $failed

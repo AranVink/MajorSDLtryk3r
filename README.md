@@ -54,13 +54,20 @@ says otherwise. They have the DOS game's format. To continue DOS saves, copy
 Fire was Alt in the DOS game. Here it starts out as Ctrl, because many desktops take
 Alt+Space (fire and bomb) for themselves. Change the keys under Game Options.
 
+### Smooth motion
+
+The game moves everything about 13 times per second. With smooth motion, levels are drawn as often
+as your display shows a picture, with everything on its way between those positions. The speed of the
+game and its rules stay the same. The ship is drawn a bit ahead, so that it follows the keys without
+extra delay; everything else is shown up to one step (80 ms) late. *Smooth Motion* under Game
+Options turns it off and on.
+
 ### Aspect ratio
 
 The game's 320x200 picture filled a 4:3 monitor, so its pixels were taller than they were
 wide. The picture is corrected for that by default, with the same rules as
 [RigelEngine](https://github.com/lethal-guitar/RigelEngine). *Aspect Ratio* under Game
-Options switches to square pixels at a whole scale, and back. The choice is kept in
-`display.ms`, in the save directory.
+Options switches to square pixels at a whole scale, and back.
 
 ## Building for Windows
 
@@ -88,6 +95,7 @@ blocks that these builds skip.
 |-----------------------|-----------------------------------------------------------------|
 | `src/*.c`, `src/*.h`  | the game                                                        |
 | `src/sdl/ega.c`       | the EGA's planes, latches and write modes, and the drawing routines |
+| `src/sdl/scene.c`     | records what a level draws, and draws it again                  |
 | `src/sdl/sdl_sound.c` | AdLib, Sound Blaster (ADPCM) and PC speaker, mixed into one stream |
 | `src/sdl/sdl_main.c`  | window, timing, keyboard, gamepad, options                      |
 | `src/sdl/dosrtl.c`    | Turbo C library functions the game relies on: files, `rand()`   |
@@ -111,7 +119,8 @@ Rules for changing the game code:
 This needs all three episodes and takes under a minute. It runs the menus with
 AddressSanitizer and UBSan. Then it plays all 12 recorded demos and all 36 levels, and
 compares every frame with checksums of what the DOS version did: about 300 variables
-per frame, and the video memory every 16th frame.
+per frame, and the video memory every 16th frame. It also checks that `scene.c` draws what the
+EGA would.
 
 [GitHub Actions](.github/workflows/build.yml) builds both versions for every push to `main`, tag
 and pull request. It has no game data, so it only checks that the programs start. Run
@@ -120,6 +129,7 @@ and pull request. It has no game data, so it only checks that the programs start
 ## Differences from the DOS version
 
 * Fire is Ctrl by default.
+* Levels move smoothly, unless you turn that off.
 * There is no pause to read the startup messages, and the closing text screen is printed on
   the terminal.
 * A gamepad works without calibration.
