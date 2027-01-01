@@ -44,6 +44,7 @@ void NewActor(int16 x, int16 y, byte type, byte a4, byte a5, int16 a6, int16 a7,
             actorTimer[i] = 0;
             actorAnimFrame[i] = 0;
             actorStep[i] = 0;
+            SDL_ONLY(SceneNewObject(SCENE_ACTOR, i);)
             lastActor = i;
             i = 40;
 

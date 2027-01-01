@@ -61,7 +61,7 @@ void EgaGetColors(dword *colors);
 int  EgaDisplayPage(void);              /* 0 or 1 */
 int  EgaHasChanged(void);               /* since the last call */
 
-/* ---- scene.c: the playfield, drawn again ---- */
+/* ---- scene.c: the playfield, drawn again, and smoother ---- */
 
 /* What a drawing belongs to. An object is a kind and a slot number. */
 enum { SCENE_NOTHING, SCENE_ACTOR, SCENE_SCENERY, SCENE_TURRET, SCENE_MINI_BOSS, SCENE_CARRIER,
@@ -74,6 +74,7 @@ void SceneBegin(void);                  /* a new frame of a level is going to be
 void SceneShow(void);                   /* it is now displayed */
 void SceneEnd(void);                    /* the level is over */
 void SceneObject(int kind, int slot, int column, int y);    /* what is drawn next */
+void SceneNewObject(int kind, int slot);    /* the slot has a new object */
 void SceneObjectsDone(void);             /* that was the last object */
 void SceneSuspend(void);                /* do not record what is drawn, until... */
 void SceneLayer(int layer);             /* this map layer has been drawn */
@@ -92,7 +93,8 @@ void ScenePageShown(void);
 /* Called by sdl_main.c. SceneRender() makes a picture of (320 + 2 * wingWidth) * size by
    200 * size pixels, and returns false if there is no memory for it. */
 int  SceneIsLevel(void);
-int  SceneRender(dword *out, int wingWidth, int size);
+int  SceneIsMoving(void);
+int  SceneRender(dword *out, int wingWidth, int size, int isSmooth);
 int  SceneCompare(void);                /* TRACE builds: pixels that differ from the EGA's */
 
 /* ---- sdl_main.c: window, events, timer, joystick ---- */
@@ -116,6 +118,10 @@ void PlatformError(const char *message);    /* tell the player, also without a t
 /* 4:3 picture, as on an EGA monitor (the default), or square pixels */
 int  PlatformGetAspectCorrection(void);
 void PlatformSetAspectCorrection(int enabled);
+/* Move everything at the display's frame rate (the default) */
+int  PlatformGetSmoothMotion(void);
+void PlatformSetSmoothMotion(int enabled);
+double PlatformTicks(void);             /* the time in ticks of gameTickCount, never reset */
 void PlatformShowText(const byte *cells, int rows);
 
 /* The PC's I/O ports: EGA (3C4h, 3CEh), game port (201h), PIT channel 2 and
