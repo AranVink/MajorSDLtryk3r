@@ -82,6 +82,7 @@ static int isRecording = 0, isSuspended = 0, hasCurrent = 0, isCut = 1;
 static int recordedPage;
 static word slotNumbers[SCENE_KINDS][MAX_SLOTS];
 static double shownSince;               /* PlatformTicks() */
+static unsigned serial = 0;             /* counts the frames shown */
 
 static enum { PLAIN, SHUTTERS, HELD, MOVING } mode = PLAIN;
 static int shutterPhase[2];
@@ -422,6 +423,7 @@ void SceneShow(void)
     hasCurrent = 1;
     isCut = 0;
     mode = MOVING;
+    serial++;
     shownSince = PlatformTicks();
 }
 
@@ -598,24 +600,32 @@ static void DrawPlanes(const Op *op)
     }
 }
 
-static void DrawOp(const Frame *frame, const Op *op)
+/* Where an op is at the moment `elapsed`, in pixels from the playfield's corner */
+static void PlaceOp(const Frame *frame, const Op *op, double *x, double *y)
 {
     const Group *group = &frame->groups[op->group];
-    byte pixels[TILE * TILE];
-    double left = 1 - elapsed, x, y;
-    int i;
+    double left = 1 - elapsed;
 
-    x = op->x - op->dx * left;
-    y = op->y - op->dy * left;
+    *x = op->x - op->dx * left;
+    *y = op->y - op->dy * left;
     if (group->kind == SCENE_PLAYER || group->kind == SCENE_SHIELD) {
         /* elapsed is 1 when nothing moves; the ship is then where it was drawn. */
         if (elapsed < 1) {
-            x += frame->aheadX * elapsed;
-            y += frame->aheadY * elapsed;
+            *x += frame->aheadX * elapsed;
+            *y += frame->aheadY * elapsed;
         }
     } else if (elapsed < 1) {
-        x += group->sway * elapsed + group->lastSway * left;
+        *x += group->sway * elapsed + group->lastSway * left;
     }
+}
+
+static void DrawOp(const Frame *frame, const Op *op)
+{
+    byte pixels[TILE * TILE];
+    double x, y;
+    int i;
+
+    PlaceOp(frame, op, &x, &y);
     x += wing;
 
     switch (op->kind) {
@@ -732,6 +742,333 @@ int SceneRender(dword *out, int wingWidth, int size, int isSmooth)
         }
     }
     return 1;
+}
+
+/*
+ * For remaster.c: the same frame as a few pictures ("pieces") that move as a whole, all in
+ * one atlas with a colour number per pixel. The atlas only changes with the game's frames;
+ * the pieces' positions change with every picture.
+ */
+
+#define CELLS_X     520                 /* the sprites begin here in the atlas */
+#define CELL_GAP    3
+#define PIECE_MAX   160
+
+static byte *atlas;
+static int cellX, cellY, cellRow;
+
+static void PaintAtlas(const byte *pixels, int width, int height, int left, int top, int isMirrored)
+{
+    int x, y;
+
+    for (y = 0; y < height; y++) {
+        for (x = 0; x < width; x++) {
+            atlas[(top + y) * SCENE_ATLAS_W + left + x] = pixels[y * width + (isMirrored ? width - 1 - x : x)];
+        }
+    }
+}
+
+/* Map layers are always as wide as the widest picture: 8 more columns on both sides. */
+static void PaintLayer(const Layer *layer, int top)
+{
+    byte pixels[TILE * TILE];
+    int row, col;
+
+    for (row = 0; row < MAP_ROWS; row++) {
+        for (col = -8; col < 24; col++) {
+            word cell = layer->cells[row][MirrorColumn(col)];
+
+            if (cell == 0) memset(pixels, CLEAR, sizeof(pixels));
+            else if (cell >= 0xf0) {
+                int isAnimated = animTileAttrMask & tileAttributes[(cell - 0xf0) / 32 + 0xf0];
+
+                EgaDecodeTile(cell - 0xf0 + (isAnimated ? layer->anim : 0), pixels);
+            } else {
+                DecodeMasked(maskedTiles + cell * 160, pixels, TILE, 2);
+            }
+            PaintAtlas(pixels, TILE, TILE, (col + 8) * TILE, top + row * TILE, col != MirrorColumn(col));
+        }
+    }
+}
+
+static void PaintBackdrop(int top)
+{
+    byte pixels[TILE * TILE];
+    int row, col;
+
+    for (row = 0; row < 10; row++) {
+        for (col = -8; col < 24; col++) {
+            EgaDecodeTile(0x2300 + row * 0x200 + MirrorColumn(col) * 0x20, pixels);
+            PaintAtlas(pixels, TILE, TILE, (col + 8) * TILE, top + row * TILE, col != MirrorColumn(col));
+        }
+    }
+}
+
+static int OpWidth(const Op *op) { return op->kind == OP_SOLID ? TILE : op->cols * 8; }
+static int OpHeight(const Op *op) { return op->kind == OP_SOLID ? TILE : op->rows; }
+
+static int IsSprite(const Op *op)
+{
+    return op->kind == OP_MASKED || op->kind == OP_INTENSITY || op->kind == OP_SOLID || op->kind == OP_GLYPH;
+}
+
+static void PaintOp(const Op *op, int left, int top)
+{
+    byte pixels[PIECE_MAX * TILE];
+    int width = OpWidth(op), height = OpHeight(op), x, y, i;
+
+    if (op->kind == OP_SOLID) EgaDecodeTile(op->ega, pixels);
+    else if (op->kind == OP_GLYPH) {
+        for (i = 0; i < width * height; i++) {
+            pixels[i] = ((op->src[i / 8] ^ op->odd) & (0x80 >> i % 8)) ? op->color & 15 : CLEAR;
+        }
+    } else DecodeMasked(op->src, pixels, op->rows, op->cols);
+
+    for (y = 0; y < height; y++) {
+        for (x = 0; x < width; x++) {
+            byte pixel = pixels[y * width + x], *dst = atlas + (top + y) * SCENE_ATLAS_W + left + x;
+
+            if (pixel == CLEAR) continue;
+            if (op->kind != OP_INTENSITY) *dst = pixel;
+            else if (*dst < 16) *dst = (*dst & 7) | (pixel & 8);
+            else *dst = pixel & 8 ? SCENE_LIGHTER : SCENE_DARKER;
+        }
+    }
+}
+
+/* Add the ops from `first` on that touch and move together as one piece. Returns how many. */
+static int AddSprites(const Frame *frame, int first, ScenePiece *piece)
+{
+    const Op *op = &frame->ops[first];
+    int left = op->x, top = op->y, right = left + OpWidth(op), bottom = top + OpHeight(op), count, i;
+
+    for (count = 1; first + count < frame->opCount; count++) {
+        const Op *other = &frame->ops[first + count];
+        int l, t, r, b;
+
+        if (!IsSprite(other) || other->group != op->group || other->dx != op->dx || other->dy != op->dy) break;
+        if ((other->kind == OP_GLYPH) != (op->kind == OP_GLYPH)) break;
+        if (other->x > right || other->y > bottom || other->x + OpWidth(other) < left || other->y + OpHeight(other) < top) break;
+        l = other->x < left ? other->x : left;
+        t = other->y < top ? other->y : top;
+        r = other->x + OpWidth(other) > right ? other->x + OpWidth(other) : right;
+        b = other->y + OpHeight(other) > bottom ? other->y + OpHeight(other) : bottom;
+        if (r - l > PIECE_MAX || b - t > PIECE_MAX) break;
+        left = l; top = t; right = r; bottom = b;
+    }
+
+    memset(piece, 0, sizeof(*piece));
+    piece->w = right - left;
+    piece->h = bottom - top;
+    if (cellX + piece->w + CELL_GAP > SCENE_ATLAS_W) {
+        cellX = CELLS_X;
+        cellY += cellRow + CELL_GAP;
+        cellRow = 0;
+    }
+    if (cellY + piece->h + CELL_GAP > SCENE_ATLAS_H) {
+        piece->w = 0;                   /* no room: leave it out */
+        return count;
+    }
+    piece->atlasX = cellX;
+    piece->atlasY = cellY;
+    cellX += piece->w + CELL_GAP;
+    if (piece->h > cellRow) cellRow = piece->h;
+
+    for (i = 0; i < count; i++) PaintOp(op + i, piece->atlasX + op[i].x - left, piece->atlasY + op[i].y - top);
+    piece->type = op->kind == OP_GLYPH || frame->groups[op->group].kind == SCENE_NOTHING ? PIECE_TEXT : PIECE_SPRITE;
+    piece->kind = frame->groups[op->group].kind;
+    piece->slot = frame->groups[op->group].slot;
+    piece->number = frame->groups[op->group].number;
+    piece->op = first;
+    piece->offsetX = left - op->x;
+    piece->offsetY = top - op->y;
+    return count;
+}
+
+/* What a fill of the whole playfield does to the picture */
+static void AddFill(SceneView *view, const Op *op, int isBehind)
+{
+    /* How much light is left when these planes are cleared */
+    static const float left[16] = { 1, .9f, .8f, .7f, .55f, .5f, .4f, .3f, .35f, .3f, .28f, .25f, .2f, .15f, .1f, 0 };
+    int isWhite = op->even == 0xff && op->odd == 0xff;
+
+    if (op->color == 0) return;
+    if (isBehind) {
+        ScenePiece *piece;
+
+        if (op->color != 15 || view->pieceCount >= SCENE_MAX_PIECES) return;
+        piece = &view->pieces[view->pieceCount++];
+        memset(piece, 0, sizeof(*piece));
+        piece->type = PIECE_FILL;
+        piece->kind = isWhite;
+        piece->w = 512;
+        piece->h = FIELD_H;
+        piece->x = -128;
+    } else if (isWhite) {
+        if (op->color == 15) view->flash = 1;
+        else if (op->color == 8 && view->flash < 0.5f) view->flash = 0.5f;
+    } else view->exposure *= left[op->color];
+}
+
+/* Show the EGA's picture in this box, and in those that were added before. */
+static void Cover(SceneView *view, int x, int y, int w, int h)
+{
+    int right = x + w, bottom = y + h;
+
+    if (view->isCovered) {
+        if (view->coverX + view->coverW > right) right = view->coverX + view->coverW;
+        if (view->coverY + view->coverH > bottom) bottom = view->coverY + view->coverH;
+        if (view->coverX < x) x = view->coverX;
+        if (view->coverY < y) y = view->coverY;
+    }
+    view->isCovered = 1;
+    view->coverX = x; view->coverY = y;
+    view->coverW = right - x; view->coverH = bottom - y;
+}
+
+/* "QUIT GAME Y/N?", "GAME OVER" and so on: text, and the band of tiles behind it. Lights and
+   blur would only make it hard to read. Returns false if this op is something else. */
+static int AddMessage(SceneView *view, const Frame *frame, const Op *op)
+{
+    int right = op->x + OpWidth(op), bottom = op->y + OpHeight(op);
+
+    if (frame->groups[op->group].kind != SCENE_NOTHING || (op->kind != OP_GLYPH && op->kind != OP_SOLID)) return 0;
+    if (!view->hasMessage) {
+        view->hasMessage = 1;
+        view->messageX = op->x;
+        view->messageY = op->y;
+        view->messageW = view->messageH = 0;
+    }
+    if (view->messageX + view->messageW > right) right = view->messageX + view->messageW;
+    if (view->messageY + view->messageH > bottom) bottom = view->messageY + view->messageH;
+    if (op->x < view->messageX) view->messageX = op->x;
+    if (op->y < view->messageY) view->messageY = op->y;
+    view->messageW = right - view->messageX;
+    view->messageH = bottom - view->messageY;
+    return 1;
+}
+
+static void FindMessage(SceneView *view);
+
+/* Describe the frame on the screen. Returns false if it is not one of a level. */
+int SceneDescribe(SceneView *view, byte *pixels, int isSmooth)
+{
+    static const Frame *lastFrame = NULL;
+    static unsigned lastSerial = 0;
+    static int lastCount = 0;
+    const Frame *frame = mode == HELD && isRecording ? next : current;
+    int i, n, hasFront = 0;
+
+    if (mode == PLAIN) return 0;
+    elapsed = isSmooth && SceneIsMoving() ? Elapsed() : 1;
+    view->elapsed = elapsed;
+    view->isMoving = mode == MOVING;
+    view->isCovered = 0;
+    view->isNew = 0;
+    if (mode == SHUTTERS || frame->opCount == 0) {
+        Cover(view, -128, 0, 512, FIELD_H);
+        if (frame->opCount == 0) view->pieceCount = 0;
+    }
+
+    if (mode != SHUTTERS && (frame != lastFrame || serial != lastSerial || frame->opCount != lastCount)) {
+        lastFrame = frame;
+        lastSerial = serial;
+        lastCount = frame->opCount;
+        view->isNew = 1;
+        view->pieceCount = 0;
+        view->flash = 0;
+        view->exposure = 1;
+        view->hasCurtain = view->hasMessage = 0;
+        atlas = pixels;
+        cellX = CELLS_X;
+        cellY = CELL_GAP;               /* also above the first row: the edge would repeat it */
+        cellRow = 0;
+        for (i = 0; i < SCENE_ATLAS_H; i++) memset(atlas + i * SCENE_ATLAS_W + CELLS_X - 8, CLEAR, SCENE_ATLAS_W - CELLS_X + 8);
+        for (i = 0; i < frame->opCount; i++) hasFront += frame->ops[i].kind == OP_FRONT;
+
+        for (i = 0; i < frame->opCount; i += n) {
+            const Op *op = &frame->ops[i];
+            ScenePiece *piece = &view->pieces[view->pieceCount];
+
+            n = 1;
+            if (op->kind == OP_FRONT) hasFront = 0;
+            if (op->kind == OP_PATTERN) { AddFill(view, op, hasFront); continue; }
+            if (op->kind == OP_PLANES || op->kind == OP_SHUTTERS) { view->hasCurtain = 1; continue; }
+            if (view->pieceCount >= SCENE_MAX_PIECES) break;
+            if (IsSprite(op) && AddMessage(view, frame, op)) continue;
+            if (IsSprite(op)) {
+                n = AddSprites(frame, i, piece);
+                if (piece->w > 0) view->pieceCount++;
+                continue;
+            }
+            memset(piece, 0, sizeof(*piece));
+            piece->type = PIECE_LAYER;
+            piece->kind = op->kind - OP_BACKDROP;
+            piece->atlasY = piece->kind == SCENE_BACK ? SCENE_BACK_Y : piece->kind == SCENE_FRONT ? SCENE_FRONT_Y : SCENE_BACKDROP_Y;
+            piece->w = 512;
+            piece->h = piece->kind == SCENE_BACKDROP ? FIELD_H : MAP_ROWS * TILE;
+            piece->x = -128;
+            if (piece->kind == SCENE_BACKDROP) PaintBackdrop(piece->atlasY);
+            else PaintLayer(&frame->layers[piece->kind - SCENE_BACK], piece->atlasY);
+            view->pieceCount++;
+        }
+    }
+
+    for (i = 0; i < view->pieceCount; i++) {
+        ScenePiece *piece = &view->pieces[i];
+
+        if (piece->type == PIECE_LAYER && piece->kind != SCENE_BACKDROP) {
+            const Layer *layer = &frame->layers[piece->kind - SCENE_BACK];
+
+            piece->y = layer->fine - FIELD_Y - TILE - layer->moved * (1 - elapsed);
+            piece->moveY = layer->moved;
+        } else if (piece->type == PIECE_SPRITE || piece->type == PIECE_TEXT) {
+            const Op *op = &frame->ops[piece->op];
+            const Group *group = &frame->groups[op->group];
+            double x, y;
+
+            PlaceOp(frame, op, &x, &y);
+            piece->x = x + piece->offsetX;
+            piece->y = y + piece->offsetY;
+            piece->moveX = op->dx + group->sway - group->lastSway;
+            piece->moveY = op->dy;
+            if (group->kind == SCENE_PLAYER || group->kind == SCENE_SHIELD) {
+                piece->moveX += frame->aheadX;
+                piece->moveY += frame->aheadY;
+            }
+        }
+    }
+    if (view->hasMessage) Cover(view, view->messageX, view->messageY, view->messageW, view->messageH);
+    if (mode == HELD) FindMessage(view);
+    if (view->hasCurtain && mode == MOVING) {
+        Cover(view, -128, 0, 512, FIELD_H);
+    }
+    return 1;
+}
+
+/* A message covers part of the playfield: find the box of what is not the level's. */
+static void FindMessage(SceneView *view)
+{
+    static byte page[320 * 200];
+    int x, y, left = FIELD_W, top = FIELD_H, right = -1, bottom = -1;
+    double when = elapsed;
+
+    wing = 0;
+    scale = 1;
+    if (!DrawPlayfield(1)) return;
+    elapsed = when;
+    EgaDecodePage(page);
+    for (y = 0; y < FIELD_H; y++) {
+        for (x = 0; x < FIELD_W; x++) {
+            if (canvas[y * FIELD_W + x] == page[(y + FIELD_Y) * 320 + x + FIELD_X]) continue;
+            if (x < left) left = x;
+            if (x > right) right = x;
+            if (y < top) top = y;
+            bottom = y;
+        }
+    }
+    if (right < 0) return;
+    Cover(view, left, top, right + 1 - left, bottom + 1 - top);
 }
 
 #ifdef TRACE

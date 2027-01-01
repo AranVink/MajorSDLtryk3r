@@ -1,0 +1,14 @@
+40 key 1c
+4500 key 39
+4900 key 22
+5340 key 22
+5600 key 4d
+5640 key 50
+5680 key 4d
+5720 key 50
+5760 key 4d
+5800 key 50
+5840 key 4d
+5900 window menu.bmp
+5710 key 01
+6110 quit -

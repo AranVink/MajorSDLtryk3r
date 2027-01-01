@@ -576,7 +576,7 @@ void DrawRedefineMenuLine(byte row, byte color)
 #ifdef PLATFORM_DOS
 char *optionsMenuLines[7] = {
 #else
-char *optionsMenuLines[9] = {
+char *optionsMenuLines[10] = {
 #endif
     "Keyboard Select", "Joystick Select", "Sound Select", "Toggle Music",
 #ifdef PLATFORM_DOS
@@ -586,7 +586,7 @@ char *optionsMenuLines[9] = {
 #endif
     "Music Jukebox", "Effects Jukebox"
 #ifdef PLATFORM_SDL
-    , "Widescreen", "Smooth Motion"
+    , "Widescreen", "Smooth Motion", "Graphics"
 #endif
 };
 byte d_1eef[4] = { 0, 0, 0, 0 };
@@ -610,7 +610,7 @@ void ShowGameRedefineMenu(void)
     DrawRedefineMenuLine(0x11, 12);
     DrawRedefineMenuLine(0x12, 12);
 #ifdef PLATFORM_SDL
-    for (k = 0x13; k <= 0x14; k++) DrawRedefineMenuLine(k, 2);
+    for (k = 0x13; k <= 0x15; k++) DrawRedefineMenuLine(k, 2);
 #endif
     DrawRedefineMenuLine(optionsMenuRow, 10);
 #ifdef PLATFORM_DOS
@@ -640,6 +640,7 @@ void ShowGameRedefineMenu(void)
 #ifdef PLATFORM_SDL
         if (lastScancode == 0x11) choice = 19;
         if (lastScancode == 0x18) choice = 20;
+        if (lastScancode == 0x22) choice = 21;
 #endif
         if (choice) {
             DrawRedefineMenuLine(optionsMenuRow, 2);
@@ -654,7 +655,7 @@ void ShowGameRedefineMenu(void)
             if (optionsMenuRow == 16) optionsMenuRow = 15;
             if (optionsMenuRow == 15) DrawRedefineMenuLine(0x11, 12);
 #else
-            if (optionsMenuRow < 12) optionsMenuRow = 20;
+            if (optionsMenuRow < 12) optionsMenuRow = 21;
             if (optionsMenuRow == 16) DrawRedefineMenuLine(0x11, 12);
 #endif
             if (optionsMenuRow == 17) DrawRedefineMenuLine(0x12, 12);
@@ -667,7 +668,7 @@ void ShowGameRedefineMenu(void)
             if (optionsMenuRow > 18) optionsMenuRow = 12;
             if (optionsMenuRow == 16) optionsMenuRow = 17;
 #else
-            if (optionsMenuRow > 20) optionsMenuRow = 12;
+            if (optionsMenuRow > 21) optionsMenuRow = 12;
 #endif
             if (optionsMenuRow == 18) DrawRedefineMenuLine(0x11, 12);
 #ifdef PLATFORM_DOS
@@ -694,6 +695,7 @@ void ShowGameRedefineMenu(void)
 #ifdef PLATFORM_SDL
         if (choice == 19) ToggleWidescreen();
         if (choice == 20) ToggleSmoothMotion();
+        if (choice == 21) ShowGraphicsMenu();
 #endif
         if (choice) {
             done = 1;
@@ -783,6 +785,64 @@ void ToggleSmoothMotion(void)
     else DrawTextLine(" Smooth motion is OFF  ", 8, 0x74, 4, 0);
     lastScancode = 0x80;
     WaitSpinner(2, 0x1f, 0x74);
+}
+
+/* Not in the DOS game: how levels look. Up and down choose, left and right change. See
+   sdl/remaster.c. */
+void ShowGraphicsMenu(void)
+{
+    static char *const labels[4] = { "Style", "Upscaler", "Flashing", "Split Screen" };
+    static char *const styles[GRAPHICS_COUNT] = { "1993      ", "Remastered", "RTX ON    ", "2007      ", "Cinematic " };
+    static char *const upscalers[UPSCALER_COUNT] = { "DLSS  ", "FSR 1 ", "None  " };
+    /* Spelled out, because these are not NVIDIA's RTX and DLSS */
+    static char *const styleNames[GRAPHICS_COUNT] = {
+        "     The original picture     ", "   Bloom, lights, bump maps   ", "     Ray Traced Xplosions     ",
+        "    Brown, and more bloom     ", "     Every effect at 200%     "
+    };
+    static char *const upscalerNames[UPSCALER_COUNT] = {
+        "Deep Learning Stryker Sampling", "   AMD FidelityFX Super Res.  ", "         Square pixels        "
+    };
+    static const byte rowY[4] = { 0x64, 0x74, 0x84, 0x8c };
+    int16 row = 0, change, k;
+    byte isGood = 1;
+
+    DrawTextFrame(0x14, 0x2c, 0x10, 0x80, 2, 4, 0);
+    DrawLargeBackedTextLine("GRAPHICS", 12, 0x3c, 0, 0, 0);
+    DrawTextLine("Up, down: choose", 12, 0x50, 2, 0);
+    DrawTextLine("Left, right: change", 10, 0x58, 2, 0);
+    DrawTextLine("Press ESC to quit ", 0xb, 0x9c, 2, 0);
+    cmdBomb = 0;
+    lastScancode = 0x80;
+    while (lastScancode != 1 && !cmdBomb) {
+        change = 0;
+        if ((lastScancode == 0x48 || cmdNorth) && row > 0) row--;
+        else if ((lastScancode == 0x50 || cmdSouth) && row < 3) row++;
+        else if (lastScancode == 0x4b || cmdWest) change = -1;
+        else if (lastScancode == 0x4d || cmdEast || lastScancode == 0x1c || cmdFire) change = 1;
+        if (change) {
+            if (row == 0) graphicsSettings.graphics = (graphicsSettings.graphics % GRAPHICS_COUNT + change + GRAPHICS_COUNT) % GRAPHICS_COUNT;
+            if (row == 1) graphicsSettings.upscaler = (graphicsSettings.upscaler + change + UPSCALER_COUNT) % UPSCALER_COUNT;
+            if (row == 2) graphicsSettings.isReducedFlashing = !graphicsSettings.isReducedFlashing;
+            if (row == 3) graphicsSettings.isSplit = !graphicsSettings.isSplit;
+            isGood = PlatformSetGraphics();
+        }
+        for (k = 0; k < 4; k++) {
+            DrawTextLine("                        ", 8, rowY[k], 0, 1);
+            DrawTextLine(labels[k], 8, rowY[k], k == row ? 10 : 2, 0);
+        }
+        DrawTextLine(styles[graphicsSettings.graphics % GRAPHICS_COUNT], 22, rowY[0], row == 0 ? 10 : 2, 0);
+        DrawTextLine("                              ", 5, rowY[0] + 8, 0, 1);
+        DrawTextLine(styleNames[graphicsSettings.graphics % GRAPHICS_COUNT], 5, rowY[0] + 8, row == 0 ? 10 : 2, 0);
+        DrawTextLine(upscalers[graphicsSettings.upscaler], 22, rowY[1], row == 1 ? 10 : 2, 0);
+        DrawTextLine("                              ", 5, rowY[1] + 8, 0, 1);
+        DrawTextLine(upscalerNames[graphicsSettings.upscaler], 5, rowY[1] + 8, row == 1 ? 10 : 2, 0);
+        DrawTextLine(graphicsSettings.isReducedFlashing ? "Reduced" : "Normal ", 22, rowY[2], row == 2 ? 10 : 2, 0);
+        DrawTextLine(graphicsSettings.isSplit ? "ON " : "OFF", 22, rowY[3], row == 3 ? 10 : 2, 0);
+        if (!isGood) DrawTextLine("No Vulkan graphics here", 8, 0x94, 12, 0);
+        WaitSpinner(2, 0x80, 0x9c);
+    }
+    lastScancode = 0x80;
+    cmdBomb = 0;
 }
 #endif
 

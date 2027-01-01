@@ -7,11 +7,13 @@
 #   2. aspect: the "Aspect Ratio" option changes the picture's shape and is saved.
 #   3. widescreen: "Widescreen" is off, changes and is saved, and gives a level more width.
 #   4. smooth: "Smooth Motion" is on, changes and is saved, and moves things between two frames.
-#   5. quicksave: F9 brings back the moment of F5, from the level and from the main menu.
-#   6. traces: play all 12 demos and all 36 levels, and compare every frame's game
+#   5. graphics: the modern graphics' "plain" style shows the same picture as the usual one, the
+#      others work, the menu saves its settings, and without Vulkan the picture is the usual one.
+#   6. quicksave: F9 brings back the moment of F5, from the level and from the main menu.
+#   7. traces: play all 12 demos and all 36 levels, and compare every frame's game
 #      state and video memory with what the DOS build did (dos-trace.sha256; see
 #      src/trace.c). Every 16th frame, scene.c has to draw the same picture as the EGA.
-#   7. rewind: play some of these again, going back 40 frames with a quick save every
+#   8. rewind: play some of these again, going back 40 frames with a quick save every
 #      200 frames. The game state must come out the same.
 #
 # usage: tests/run.sh DATA_DIR
@@ -58,7 +60,7 @@ widescreen() {
         mv level.bmp "level-$i.bmp"
     done
     ! grep -E 'runtime error|ERROR' out.txt &&
-        [ "$(tr -d '\r' < save/display.ms)" = $'aspect_correction 1\nwidescreen 1\nsmooth_motion 1' ] &&
+        [ "$(tr -d '\r' < save/display.ms)" = $'aspect_correction 1\nwidescreen 1\nsmooth_motion 1\ngraphics 0\nupscaler 0\nreduced_flashing 0\nsplit_screen 0' ] &&
         [ "$(python3 "$ROOT/tests/picture-area.py" off.bmp)" = 960x720+0+0 ] &&
         [ "$(python3 "$ROOT/tests/picture-area.py" on.bmp)" = 960x720+160+0 ] &&
         [ "$(python3 "$ROOT/tests/picture-area.py" level-1.bmp)" = 1600x960+0+40 ] &&
@@ -78,9 +80,34 @@ smooth() {
         for shot in a b c; do mv $shot.bmp $shot-$i.bmp; done
     done
     ! grep -E 'runtime error|ERROR' out.txt &&
-        [ "$(tr -d '\r' < save/display.ms)" = $'aspect_correction 1\nwidescreen 0\nsmooth_motion 0' ] &&
+        [ "$(tr -d '\r' < save/display.ms)" = $'aspect_correction 1\nwidescreen 0\nsmooth_motion 0\ngraphics 0\nupscaler 0\nreduced_flashing 0\nsplit_screen 0' ] &&
         [ "$(sha256sum [abc]-1.bmp | cut -c1-64 | sort -u | wc -l)" -eq 3 ] &&
         [ "$(sha256sum [abc]-0.bmp | cut -c1-64 | sort -u | wc -l)" -le 2 ]
+}
+
+# The modern graphics need Vulkan, also without a display; SDL's "dummy" driver has none, so
+# there the game must fall back to the usual picture.
+graphics() {
+    local shot
+    mkdir -p "$OUT/graphics/save" "$OUT/graphics/level" "$OUT/graphics/fallback"; cd "$OUT/graphics" || return 1
+    for shot in level fallback; do echo "aspect_correction 0" > $shot/display.ms; done
+    ASAN_OPTIONS=detect_leaks=0 SDL_RENDER_DRIVER=software STRYKORE_SCRIPT=$ROOT/tests/level.txt \
+        timeout -s KILL 60 "$ROOT/build/asan/strykore" --data "$DATA" --save fallback --graphics rtx > fallback.txt 2>&1 || return 1
+    grep -q 'No modern graphics' fallback.txt && [ "$(python3 "$ROOT/tests/picture-area.py" level.bmp)" = 1600x960+0+40 ] || return 1
+
+    ASAN_OPTIONS=detect_leaks=0 SDL_VIDEODRIVER=offscreen STRYKORE_SCRIPT=$ROOT/tests/graphics-menu.txt \
+        timeout -s KILL 60 "$ROOT/build/asan/strykore" --data "$DATA" --save save > out.txt 2>&1 || return 1
+    if grep -q 'No modern graphics' out.txt; then echo "skip graphics (no Vulkan)"; return 0; fi
+    ASAN_OPTIONS=detect_leaks=0 SDL_VIDEODRIVER=offscreen STRYKORE_SCRIPT=$ROOT/tests/graphics.txt \
+        timeout -s KILL 60 "$ROOT/build/asan/strykore" --data "$DATA" --save level >> out.txt 2>&1 || return 1
+    ! grep -E 'runtime error|ERROR|No modern' out.txt &&
+        [ "$(tr -d '\r' < save/display.ms | tail -4)" = $'graphics 1\nupscaler 1\nreduced_flashing 1\nsplit_screen 1' ] &&
+        python3 "$ROOT/tests/same-picture.py" classic1.bmp plain1.bmp &&
+        python3 "$ROOT/tests/same-picture.py" classic2.bmp plain2.bmp &&
+        python3 "$ROOT/tests/same-picture.py" quit1.bmp quit2.bmp 48 243 768 96 || return 1     # the message
+    for shot in remastered fsr rtx split 2007 cinematic paused quit1; do
+        [ -s $shot.bmp ] && ! cmp -s $shot.bmp classic2.bmp || return 1
+    done
 }
 
 # The save and the load come at different times within a frame: allow for a frame more or less.
@@ -121,11 +148,13 @@ export -f trace rewind; export ROOT DATA OUT
 (aspect) & aspect=$!
 (widescreen) & widescreen=$!
 (smooth) & smooth=$!
+(graphics) & graphics=$!
 (quicksave) & quicksave=$!
 if wait $menus; then echo "ok   menus"; else echo "FAIL menus ($OUT/menus/out.txt)"; failed=1; fi
 if wait $aspect; then echo "ok   aspect"; else echo "FAIL aspect ($OUT/aspect/out.txt)"; failed=1; fi
 if wait $widescreen; then echo "ok   widescreen"; else echo "FAIL widescreen ($OUT/widescreen/out.txt)"; failed=1; fi
 if wait $smooth; then echo "ok   smooth"; else echo "FAIL smooth ($OUT/smooth/out.txt)"; failed=1; fi
+if wait $graphics; then echo "ok   graphics"; else echo "FAIL graphics ($OUT/graphics/out.txt)"; failed=1; fi
 if wait $quicksave; then echo "ok   quicksave"; else echo "FAIL quicksave ($OUT/quicksave/out.txt)"; failed=1; fi
 xargs -P "$JOBS" -n 2 bash -c 'trace "$0" "$1"' < "$ROOT/tests/dos-trace.sha256" || failed=1
 printf '%s\n' D1 L00-02 L09-11 L33-35 | xargs -P "$JOBS" -n 1 bash -c 'rewind "$0"' || failed=1

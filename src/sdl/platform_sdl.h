@@ -97,6 +97,45 @@ int  SceneIsMoving(void);
 int  SceneRender(dword *out, int wingWidth, int size, int isSmooth);
 int  SceneCompare(void);                /* TRACE builds: pixels that differ from the EGA's */
 
+/* For remaster.c: SceneDescribe() paints the parts of a level's picture into an atlas, one
+   colour number per pixel, and says where they are. Positions are pixels from the
+   playfield's corner. The atlas and the list of pieces only change when isNew. */
+#define SCENE_ATLAS_W   1024
+#define SCENE_ATLAS_H   640
+#define SCENE_BACK_Y    0
+#define SCENE_FRONT_Y   208
+#define SCENE_BACKDROP_Y 424
+#define SCENE_MAX_PIECES 512
+#define SCENE_LIGHTER   0x20            /* makes what is behind it lighter, or darker */
+#define SCENE_DARKER    0x21
+enum { PIECE_LAYER, PIECE_SPRITE, PIECE_TEXT, PIECE_FILL };
+
+typedef struct {
+    byte type, kind, slot;              /* kind: a layer, an object, or for a fill: is it white? */
+    word number;                        /* differs between objects that use the same slot */
+    int atlasX, atlasY, w, h;
+    float x, y, moveX, moveY;           /* the movement in this frame of the game */
+    int op, offsetX, offsetY;           /* for scene.c */
+} ScenePiece;
+
+typedef struct {
+    ScenePiece pieces[SCENE_MAX_PIECES];
+    int pieceCount, isNew, isMoving, hasCurtain;
+    float flash, exposure, elapsed;
+    int isCovered, coverX, coverY, coverW, coverH;  /* show the EGA's picture here */
+    int hasMessage, messageX, messageY, messageW, messageH;     /* text that the game put over the level */
+} SceneView;
+
+int  SceneDescribe(SceneView *view, byte *atlas, int isSmooth);
+
+/* ---- remaster.c: levels with a modern renderer, on the GPU ---- */
+enum { GRAPHICS_1993, GRAPHICS_REMASTERED, GRAPHICS_RTX /* Ray Traced Xplosions, not NVIDIA's */, GRAPHICS_2007, GRAPHICS_CINEMATIC,
+       GRAPHICS_COUNT, GRAPHICS_PLAIN = GRAPHICS_COUNT };   /* plain: for the tests */
+enum { UPSCALER_DLSS /* Deep Learning Stryker Sampling, not NVIDIA's */, UPSCALER_FSR, UPSCALER_NONE, UPSCALER_COUNT };
+typedef struct { int graphics, upscaler, isReducedFlashing, isSplit; } GraphicsSettings;
+extern GraphicsSettings graphicsSettings;
+extern const char *const graphicsNames[GRAPHICS_COUNT + 1];     /* as in --graphics */
+
 /* ---- quicksave.c ---- */
 #define SCANCODE_QUICK_SAVE 0x3f        /* F5 */
 #define SCANCODE_QUICK_LOAD 0x43        /* F9 */
@@ -136,6 +175,8 @@ void PlatformSetWidescreen(int enabled);
 /* Move everything at the display's frame rate (the default) */
 int  PlatformGetSmoothMotion(void);
 void PlatformSetSmoothMotion(int enabled);
+/* Graphics: use graphicsSettings as it is now, and save it. Returns false without a GPU. */
+int  PlatformSetGraphics(void);
 double PlatformTicks(void);             /* the time in ticks of gameTickCount, never reset */
 void PlatformShowText(const byte *cells, int rows);
 

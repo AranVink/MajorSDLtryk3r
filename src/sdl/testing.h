@@ -18,6 +18,10 @@
  *   200 shot a.bmp      save the displayed page
  *   200 window b.bmp    save the window's contents, with the aspect ratio applied
  *   200 size 1280x720   resize the window
+ *   200 graphics rtx    change the graphics (here to Ray Traced Xplosions)
+ *   200 upscaler 1      0 DLSS (Deep Learning Stryker Sampling), 1 FSR, 2 none
+ *   200 speed 60        draw a picture in each of the next 60 ticks, and print how long that takes
+ *   200 split 1         split the screen, or not
  *   300 quit -          close the window
  *
  * With STRYKORE_AUDIO set too, the sound goes to that file, in step with the
@@ -82,11 +86,43 @@ static void TestWindowShot(const char *name)
     SDL_Surface *surface;
 
     needsRedraw = 1;
+    isTestShot = 1;
     Present();
-    needsRedraw = 1;
+    isTestShot = 0;
     surface = SDL_RenderReadPixels(renderer, NULL);
+    SDL_RenderPresent(renderer);
+    needsRedraw = 1;
     if (surface == NULL || !SDL_SaveBMP(surface, name)) { fprintf(stderr, "%s: %s\n", name, SDL_GetError()); exit(1); }
     SDL_DestroySurface(surface);
+}
+
+/* Time pictures of a level that goes on, and say how long the GPU takes: `speed 300` begins,
+   and the next 300 ticks are drawn. */
+static int testSpeedCount = 0, testSpeedTotal = 0, testSpeedLate;
+static double testSpeedSum, testSpeedWorst;
+
+static void TestSpeed(void)
+{
+    Uint64 start;
+    double ms;
+
+    if (testSpeedCount == 0) return;
+    if (isModern) SDL_WaitForGPUIdle(RemasterOpen());
+    start = SDL_GetTicksNS();
+    needsRedraw = 1;
+    Present();
+    if (isModern) SDL_WaitForGPUIdle(RemasterOpen());
+    ms = (SDL_GetTicksNS() - start) / 1e6;
+    if (testSpeedCount <= testSpeedTotal) {     /* not the first: that makes the textures */
+        testSpeedSum += ms;
+        if (ms > testSpeedWorst) testSpeedWorst = ms;
+        testSpeedLate += ms > 1000 / 60.0;
+        if (getenv("STRYKORE_SPEED") != NULL) fprintf(stderr, "%.2f\n", ms);
+    }
+    if (--testSpeedCount == 0) {
+        fprintf(stderr, "%s: %.2f ms a picture, at most %.2f, %d of %d too slow for 60 Hz\n", graphicsNames[graphicsSettings.graphics],
+            testSpeedSum / testSpeedTotal, testSpeedWorst, testSpeedLate, testSpeedTotal);
+    }
 }
 
 static int TestIdle(void)
@@ -110,6 +146,19 @@ static int TestIdle(void)
             SDL_SetWindowSize(window, width, height);
             SDL_SyncWindow(window);
         }
+        else if (strcmp(testCommand, "graphics") == 0) {
+            int i;
+
+            for (i = 0; i <= GRAPHICS_COUNT; i++) if (strcmp(testArg, graphicsNames[i]) == 0) graphicsSettings.graphics = i;
+            PlatformSetGraphics();
+        }
+        else if (strcmp(testCommand, "split") == 0) { graphicsSettings.isSplit = atoi(testArg); PlatformSetGraphics(); }
+        else if (strcmp(testCommand, "speed") == 0) {
+            testSpeedTotal = atoi(testArg);
+            testSpeedCount = testSpeedTotal + 1;
+            testSpeedSum = testSpeedWorst = testSpeedLate = 0;
+        }
+        else if (strcmp(testCommand, "upscaler") == 0) { graphicsSettings.upscaler = atoi(testArg) % UPSCALER_COUNT; PlatformSetGraphics(); }
         else if (strcmp(testCommand, "down") == 0) QueueKey(code);
         else if (strcmp(testCommand, "up") == 0) QueueKey(code | 0x80);
         else if (strcmp(testCommand, "key") == 0) {
@@ -123,6 +172,7 @@ static int TestIdle(void)
         NextTestLine();
     }
     if (!hasTestLine) { fprintf(stderr, "test script ended without quit\n"); exit(2); }
+    TestSpeed();
     testClock++;
     if (testAudio != NULL) TestSound();
     gameTickCount++;

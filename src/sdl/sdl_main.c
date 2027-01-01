@@ -18,6 +18,7 @@
 #include <limits.h>
 #include <unistd.h>
 #include "../stryker.h"
+#include "remaster.h"
 #ifdef PLATFORM_WINDOWS
 /* windows.h has its own ideas about far, pascal, byte and word */
 __declspec(dllimport) int __stdcall AttachConsole(unsigned long pid);
@@ -43,6 +44,10 @@ static int  isAspectCorrected = 1;
 static int  isWidescreen = 0;
 static int  isSmooth = 1;
 static int  needsRedraw = 1;
+#ifdef TESTING
+static int  isTestShot = 0;
+#endif
+static int  isModern = 0;               /* the renderer can show what remaster.c draws */
 
 static byte keyQueue[KEY_QUEUE_SIZE];
 static unsigned keyHead = 0, keyTail = 0;
@@ -210,6 +215,16 @@ static void PollEvents(void)
         case SDL_EVENT_KEY_UP:
             QueueKey(ToPCScancode(event.key.scancode) | 0x80);
             break;
+        case SDL_EVENT_MOUSE_MOTION:
+            /* Drag the line of the split screen */
+            if (isModern && graphicsSettings.isSplit && (event.motion.state & SDL_BUTTON_LMASK)) {
+                int width, height;
+
+                SDL_GetWindowSize(window, &width, &height);
+                remasterSplit = SDL_clamp(event.motion.x / SDL_max(width, 1), 0.0f, 1.0f);
+                needsRedraw = 1;
+            }
+            break;
         case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             SetFrameRate();
             break;
@@ -311,8 +326,10 @@ static void SetFrameRate(void)
     const SDL_DisplayMode *display = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
     float rate = display != NULL && display->refresh_rate > 0 ? display->refresh_rate : 60;
 
-    hasVSync = SDL_SetRenderVSync(renderer, isSmooth ? 1 : 0) && isSmooth;
-    frameLength = isSmooth ? (Uint64)(SDL_NS_PER_SECOND / rate) : FRAME_NS;
+    int isFast = isSmooth || isModern;
+
+    hasVSync = SDL_SetRenderVSync(renderer, isFast ? 1 : 0) && isFast;
+    frameLength = isFast ? (Uint64)(SDL_NS_PER_SECOND / rate) : FRAME_NS;
 }
 
 int PlatformGetAspectCorrection(void) { return isAspectCorrected; }
@@ -327,6 +344,10 @@ static void SaveDisplaySettings(void)
     fprintf(fp, "aspect_correction %d\r\n", isAspectCorrected);
     fprintf(fp, "widescreen %d\r\n", isWidescreen);
     fprintf(fp, "smooth_motion %d\r\n", isSmooth);
+    fprintf(fp, "graphics %d\r\n", graphicsSettings.graphics);
+    fprintf(fp, "upscaler %d\r\n", graphicsSettings.upscaler);
+    fprintf(fp, "reduced_flashing %d\r\n", graphicsSettings.isReducedFlashing);
+    fprintf(fp, "split_screen %d\r\n", graphicsSettings.isSplit);
     fclose(fp);
 }
 
@@ -370,6 +391,10 @@ static void LoadDisplaySettings(void)
         if (strcmp(name, "aspect_correction") == 0) isAspectCorrected = value != 0;
         if (strcmp(name, "widescreen") == 0) isWidescreen = value != 0;
         if (strcmp(name, "smooth_motion") == 0) isSmooth = value != 0;
+        if (strcmp(name, "graphics") == 0 && value >= 0 && value < GRAPHICS_COUNT) graphicsSettings.graphics = value;
+        if (strcmp(name, "upscaler") == 0 && value >= 0 && value < UPSCALER_COUNT) graphicsSettings.upscaler = value;
+        if (strcmp(name, "reduced_flashing") == 0) graphicsSettings.isReducedFlashing = value != 0;
+        if (strcmp(name, "split_screen") == 0) graphicsSettings.isSplit = value != 0;
     }
     fclose(fp);
 }
@@ -391,8 +416,8 @@ static int PrepareTexture(int width, int height)
     return 1;
 }
 
-/* Draw a frame of a level, wide or smooth or both, straight into the texture. */
-static int DrawScene(int wing, int size)
+/* Memory for a picture of a level. NULL if there is not enough. */
+static dword *ScenePixels(int wing, int size)
 {
     static dword *pixels = NULL;
     static size_t allocated = 0;
@@ -402,26 +427,66 @@ static int DrawScene(int wing, int size)
         free(pixels);
         pixels = malloc(needed);
         allocated = pixels != NULL ? needed : 0;
-        if (pixels == NULL) return 0;
     }
-    if (!SceneRender(pixels, wing, size, isSmooth)) return 0;
+    return pixels;
+}
+
+/* Draw a frame of a level, wide or smooth or both, straight into the texture. */
+static int DrawScene(int wing, int size)
+{
+    dword *pixels = ScenePixels(wing, size);
+
+    if (pixels == NULL || !SceneRender(pixels, wing, size, isSmooth)) return 0;
     if (!PrepareTexture((SCREEN_W + 2 * wing) * size, SCREEN_H * size)) return 0;
     return SDL_UpdateTexture(texture, NULL, pixels, (SCREEN_W + 2 * wing) * size * sizeof(dword));
+}
+
+static void ShowPicture(void)
+{
+#ifdef TESTING
+    if (isTestShot) return;             /* what was shown cannot be read any more */
+#endif
+    SDL_RenderPresent(renderer);
+}
+
+/* Draw a frame of a level with remaster.c. The usual picture is still needed for the status
+   panel, and for one half of the split screen. */
+static int PresentModern(int width, int height)
+{
+    int wing = 0, size;
+    SDL_FRect area = PictureArea(width, height, isWidescreen ? &wing : NULL);
+    SDL_Texture *picture;
+    dword *pixels;
+
+    size = graphicsSettings.isSplit && isSmooth ? SDL_clamp(((int)area.h + SCREEN_H - 1) / SCREEN_H, 1, SCENE_MAX_SCALE) : 1;
+    pixels = ScenePixels(wing, size);
+    if (area.w < 32 || area.h < 20 || pixels == NULL || !SceneRender(pixels, wing, size, isSmooth)) return 0;
+    picture = RemasterDraw(renderer, (int)area.w, (int)area.h, wing, isSmooth, pixels, (SCREEN_W + 2 * wing) * size, SCREEN_H * size);
+    if (picture == NULL) return 0;
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+    SDL_RenderClear(renderer);
+    SDL_RenderTexture(renderer, picture, NULL, &area);
+    ShowPicture();
+    return 1;
 }
 
 /* Returns false if the picture is the same as before. */
 static int Present(void)
 {
     static dword pixels[SCREEN_W * SCREEN_H];
-    int isScene = SceneIsLevel() && (isWidescreen || isSmooth);
+    int isScene = SceneIsLevel() && (isWidescreen || isSmooth), isModernLevel = isModern && SceneIsLevel();
 
     if (renderer == NULL) return 0;
-    if (EgaHasChanged() || (isScene && isSmooth && SceneIsMoving())) needsRedraw = 1;
+    if (EgaHasChanged() || ((isModernLevel || (isScene && isSmooth)) && SceneIsMoving())) needsRedraw = 1;
     if (needsRedraw) {
         SDL_FRect area;
         int width, height, wing = 0;
 
         SDL_GetRenderOutputSize(renderer, &width, &height);
+        if (isModernLevel && PresentModern(width, height)) {
+            needsRedraw = 0;
+            return 1;
+        }
         area = PictureArea(width, height, isScene && isWidescreen ? &wing : NULL);
         if (isScene && wing == 0 && !isSmooth) isScene = 0;
         if (!isScene || !DrawScene(wing, isSmooth ? SDL_clamp(((int)area.h + SCREEN_H - 1) / SCREEN_H, 2, SCENE_MAX_SCALE) : 1)) {
@@ -430,29 +495,79 @@ static int Present(void)
             if (!PrepareTexture(SCREEN_W, SCREEN_H)) return 0;
             SDL_UpdateTexture(texture, NULL, pixels, SCREEN_W * sizeof(dword));
         }
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         SDL_RenderTexture(renderer, texture, NULL, &area);
-        SDL_RenderPresent(renderer);
+        ShowPicture();
         needsRedraw = 0;
         return 1;
     }
     return 0;
 }
 
-void PlatformStartVideo(void)
+static void CloseRenderer(void)
 {
-    if (window != NULL) return;
-    if (!SDL_CreateWindowAndRenderer("Major Stryker", WindowWidth(240 * windowScale, isWidescreen), 240 * windowScale,
-            SDL_WINDOW_RESIZABLE | (isFullscreen ? SDL_WINDOW_FULLSCREEN : 0), &window, &renderer)) {
+    RemasterForget();
+    SDL_DestroyTexture(texture);
+    texture = NULL;
+    SDL_DestroyRenderer(renderer);
+    renderer = NULL;
+}
+
+/* Modern graphics need a renderer on the GPU device of remaster.c; the 1993 graphics keep
+   the one that SDL chooses. Returns false if it became the other kind than asked for. */
+static int OpenRenderer(void)
+{
+    int isWanted = graphicsSettings.graphics != GRAPHICS_1993;
+    SDL_GPUDevice *device = isWanted ? RemasterOpen() : NULL;
+
+    isModern = 0;
+    if (device != NULL) {
+        renderer = SDL_CreateGPURenderer(device, window);
+        if (renderer == NULL) fprintf(stderr, "No modern graphics: %s\n", SDL_GetError());
+        else isModern = 1;
+    }
+    if (renderer == NULL) renderer = SDL_CreateRenderer(window, NULL);
+    if (renderer == NULL || !PrepareTexture(SCREEN_W, SCREEN_H)) {
         PlatformError("Cannot open a window.");
         exit(1);
     }
-    if (!PrepareTexture(SCREEN_W, SCREEN_H)) {
-        PlatformError("Cannot create a texture.");
+    SetFrameRate();
+    needsRedraw = 1;
+    return isModern == isWanted;
+}
+
+static void ShowCursor(void)
+{
+    if (isModern && graphicsSettings.isSplit) SDL_ShowCursor();
+    else SDL_HideCursor();
+}
+
+int PlatformSetGraphics(void)
+{
+    int isGood = 1;
+
+    if (window != NULL && isModern != (graphicsSettings.graphics != GRAPHICS_1993)) {
+        CloseRenderer();
+        isGood = OpenRenderer();
+        if (!isGood) graphicsSettings.graphics = GRAPHICS_1993;
+    }
+    SaveDisplaySettings();
+    if (window != NULL) ShowCursor();
+    return isGood;
+}
+
+void PlatformStartVideo(void)
+{
+    if (window != NULL) return;
+    window = SDL_CreateWindow("Major Stryker", WindowWidth(240 * windowScale, isWidescreen), 240 * windowScale,
+        SDL_WINDOW_RESIZABLE | (isFullscreen ? SDL_WINDOW_FULLSCREEN : 0));
+    if (window == NULL) {
+        PlatformError("Cannot open a window.");
         exit(1);
     }
-    SetFrameRate();
-    SDL_HideCursor();
+    OpenRenderer();
+    ShowCursor();
 }
 
 /*
@@ -605,6 +720,8 @@ static void Usage(void)
         "  --save DIR      directory for high scores, saved games and settings\n"
         "  --fullscreen    start in full screen (Alt+Enter switches)\n"
         "  --scale N       window height, N x 240 (default 3)\n"
+        "  --graphics NAME 1993, remastered, rtx (Ray Traced Xplosions),\n"
+        "                  2007 or cinematic\n"
         "  --help          show this help\n");
 }
 
@@ -635,6 +752,8 @@ static int FindDataDir(char *result, size_t size)
 static void Cleanup(void)
 {
     SoundClose();
+    CloseRenderer();
+    RemasterClose();
     SDL_Quit();
 }
 
@@ -642,7 +761,7 @@ static void Cleanup(void)
 int PlatformStart(int argc, char **argv)
 {
     char dataDir[PATH_MAX] = "", saveDir[PATH_MAX] = "";
-    int i;
+    int i, graphics = -1;
 
     OpenConsole();
     for (i = 1; i < argc; i++) {
@@ -652,6 +771,11 @@ int PlatformStart(int argc, char **argv)
         else if (strcmp(argv[i], "--save") == 0 && next) { snprintf(saveDir, sizeof(saveDir), "%s", next); i++; }
         else if (strcmp(argv[i], "--scale") == 0 && next) { windowScale = SDL_clamp(atoi(next), 1, 16); i++; }
         else if (strcmp(argv[i], "--fullscreen") == 0) isFullscreen = 1;
+        else if (strcmp(argv[i], "--graphics") == 0 && next) {
+            for (graphics = GRAPHICS_COUNT; graphics >= 0 && strcmp(next, graphicsNames[graphics]) != 0; graphics--) { }
+            if (graphics < 0) { Usage(); exit(1); }
+            i++;
+        }
         else {
             Usage();
             exit(strcmp(argv[i], "--help") == 0 ? 0 : 1);
@@ -674,6 +798,7 @@ int PlatformStart(int argc, char **argv)
     }
     DosSetPaths(dataDir, saveDir);
     LoadDisplaySettings();
+    if (graphics >= 0) graphicsSettings.graphics = graphics;
 #ifdef TESTING
     TestStart();
 #endif

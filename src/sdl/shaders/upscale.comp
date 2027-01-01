@@ -1,0 +1,69 @@
+#version 450
+// DLSS, Deep Learning Stryker Sampling (not NVIDIA's): a small neural network makes the atlas
+// 4 times as large. See tools/train-upscaler.c.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D atlas;
+layout(set = 0, binding = 1, std430) readonly buffer Weights { float w[]; };
+layout(set = 1, binding = 0, rgba8) uniform writeonly image2D result;
+layout(set = 2, binding = 0, std140) uniform Region {
+    ivec4 box;          // what belongs together: do not look outside of it
+    ivec4 work;         // the part to do now
+    ivec4 how;
+    vec4 palette[34];
+};
+
+const int IN = 96, H = 32;
+
+vec4 Pixel(ivec2 p)
+{
+    p = clamp(p, box.xy, box.xy + box.zw - 1);
+    int i = int(texelFetch(atlas, p, 0).r * 255.0 + 0.5);
+    return i < 34 ? palette[i] : vec4(0);
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy) + work.xy;
+    if (any(greaterThanEqual(p, work.xy + work.zw))) return;
+
+    vec4 near[25];
+    float differs = 0;
+    for (int i = 0; i < 25; i++) near[i] = Pixel(p + ivec2(i % 5 - 2, i / 5 - 2));
+    vec4 middle = near[12];
+    for (int i = 0; i < 25; i++) differs += dot(abs(near[i] - middle), vec4(1));
+
+    if (how.x != 0 || differs == 0) {
+        for (int i = 0; i < 16; i++) imageStore(result, p * 4 + ivec2(i % 4, i / 4), middle);
+        return;
+    }
+
+    float h1[H], h2[H];
+    int at = 0;
+    vec4 d[24];
+    for (int i = 0; i < 24; i++) d[i] = near[i < 12 ? i : i + 1] - middle;
+    for (int i = 0; i < H; i++) {
+        float v = w[at + IN];
+        for (int j = 0; j < 24; j++) v += dot(d[j], vec4(w[at + j * 4], w[at + j * 4 + 1], w[at + j * 4 + 2], w[at + j * 4 + 3]));
+        h1[i] = v > 0 ? v : 0.1 * v;
+        at += IN + 1;
+    }
+    for (int i = 0; i < H; i++) {
+        float v = w[at + H];
+        for (int j = 0; j < H; j++) v += w[at + j] * h1[j];
+        h2[i] = v > 0 ? v : 0.1 * v;
+        at += H + 1;
+    }
+    for (int i = 0; i < 16; i++) {
+        vec4 sum = vec4(0);
+        float total = 0;
+        for (int j = 0; j < 9; j++) {
+            float v = w[at + H];
+            for (int k = 0; k < H; k++) v += w[at + k] * h2[k];
+            v = exp(v);
+            total += v;
+            sum += v * near[(j / 3 + 1) * 5 + j % 3 + 1];
+            at += H + 1;
+        }
+        imageStore(result, p * 4 + ivec2(i % 4, i / 4), sum / total);
+    }
+}
