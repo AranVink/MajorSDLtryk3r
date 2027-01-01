@@ -298,6 +298,14 @@ void TitleLoop(void)
             isMissionSelectCancelled = 0;
             mainMenuRow = 7;
         }
+#ifdef PLATFORM_SDL
+        if (lastScancode == SCANCODE_QUICK_LOAD && QuickSaveExists()) {
+            isQuickLoadChosen = 1;
+            GameLoop();
+            frameCount = 1;
+            n = 10000;
+        }
+#endif
         if (choice == 8) {
             ShowStory();
             frameCount = 0;
@@ -556,7 +564,11 @@ void DrawDemoBanner(void)
    (optionsMenuLines) */
 void DrawRedefineMenuLine(byte row, byte color)
 {
+#ifdef PLATFORM_DOS
     DrawTextLine(optionsMenuLines[row - 12], 0xb, row * 8 - 4, color, 0);
+#else
+    DrawTextLine(optionsMenuLines[row - 12], 0xb, row * 8 - 20, color, 0);
+#endif
 }
 
 /* game options menu items */
@@ -564,7 +576,7 @@ void DrawRedefineMenuLine(byte row, byte color)
 #ifdef PLATFORM_DOS
 char *optionsMenuLines[7] = {
 #else
-char *optionsMenuLines[8] = {
+char *optionsMenuLines[9] = {
 #endif
     "Keyboard Select", "Joystick Select", "Sound Select", "Toggle Music",
 #ifdef PLATFORM_DOS
@@ -574,7 +586,7 @@ char *optionsMenuLines[8] = {
 #endif
     "Music Jukebox", "Effects Jukebox"
 #ifdef PLATFORM_SDL
-    , "Widescreen"
+    , "Widescreen", "Smooth Motion"
 #endif
 };
 byte d_1eef[4] = { 0, 0, 0, 0 };
@@ -589,24 +601,33 @@ void ShowGameRedefineMenu(void)
     done = 0;
     choice = 0;
     k = 0;
+#ifdef PLATFORM_DOS
     DrawTextFrame(0x14, 0x34, 0xe, 0x80, 2, isMenuFromTitle * 4, 0);
+#else
+    DrawTextFrame(0x14, 0x24, 0xe, 0x90, 2, isMenuFromTitle * 4, 0);
+#endif
     for (k = 0; k < 6; k++) DrawRedefineMenuLine(k + 12, 2);
     DrawRedefineMenuLine(0x11, 12);
     DrawRedefineMenuLine(0x12, 12);
 #ifdef PLATFORM_SDL
-    DrawRedefineMenuLine(0x13, 2);
+    for (k = 0x13; k <= 0x14; k++) DrawRedefineMenuLine(k, 2);
 #endif
     DrawRedefineMenuLine(optionsMenuRow, 10);
-    DrawLargeBackedTextLine("GAME OPTIONS", 8, 0x44, 0, 0, 0);
 #ifdef PLATFORM_DOS
+    DrawLargeBackedTextLine("GAME OPTIONS", 8, 0x44, 0, 0, 0);
     DrawTextLine("Press ESC to quit ", 0xb, 0x9c, 2, 0);
 #else
-    DrawTextLine("Press ESC to quit ", 0xb, 0xa4, 2, 0);
+    DrawLargeBackedTextLine("GAME OPTIONS", 8, 0x34, 0, 0, 0);
+    DrawTextLine("Press ESC to quit ", 0xb, 0xa0, 2, 0);
 #endif
     if (isMenuFromTitle == 0) FadeInCustom();
     isMenuFromTitle = 0;
     while (!done) {
+#ifdef PLATFORM_DOS
         WaitSpinner(2, 0x6d, optionsMenuRow * 8 - 4);
+#else
+        WaitSpinner(2, 0x6d, optionsMenuRow * 8 - 20);
+#endif
         if (lastScancode == 0x25) choice = 12;
         if (lastScancode == 0x24) choice = 13;
         if (lastScancode == 0x1f) choice = 14;
@@ -618,6 +639,7 @@ void ShowGameRedefineMenu(void)
         if (lastScancode == 0x12) choice = 18;
 #ifdef PLATFORM_SDL
         if (lastScancode == 0x11) choice = 19;
+        if (lastScancode == 0x18) choice = 20;
 #endif
         if (choice) {
             DrawRedefineMenuLine(optionsMenuRow, 2);
@@ -632,7 +654,7 @@ void ShowGameRedefineMenu(void)
             if (optionsMenuRow == 16) optionsMenuRow = 15;
             if (optionsMenuRow == 15) DrawRedefineMenuLine(0x11, 12);
 #else
-            if (optionsMenuRow < 12) optionsMenuRow = 19;
+            if (optionsMenuRow < 12) optionsMenuRow = 20;
             if (optionsMenuRow == 16) DrawRedefineMenuLine(0x11, 12);
 #endif
             if (optionsMenuRow == 17) DrawRedefineMenuLine(0x12, 12);
@@ -645,7 +667,7 @@ void ShowGameRedefineMenu(void)
             if (optionsMenuRow > 18) optionsMenuRow = 12;
             if (optionsMenuRow == 16) optionsMenuRow = 17;
 #else
-            if (optionsMenuRow > 19) optionsMenuRow = 12;
+            if (optionsMenuRow > 20) optionsMenuRow = 12;
 #endif
             if (optionsMenuRow == 18) DrawRedefineMenuLine(0x11, 12);
 #ifdef PLATFORM_DOS
@@ -671,6 +693,7 @@ void ShowGameRedefineMenu(void)
         if (choice == 18) ShowSoundTest();
 #ifdef PLATFORM_SDL
         if (choice == 19) ToggleWidescreen();
+        if (choice == 20) ToggleSmoothMotion();
 #endif
         if (choice) {
             done = 1;
@@ -746,6 +769,18 @@ void ToggleWidescreen(void)
     DrawLargeBackedTextLine("WIDESCREEN", 10, 0x5c, 0, 0, 0);
     if (PlatformGetWidescreen()) DrawTextLine("Wide levels are now ON ", 8, 0x74, 2, 0);
     else DrawTextLine("Wide levels are now OFF", 8, 0x74, 4, 0);
+    lastScancode = 0x80;
+    WaitSpinner(2, 0x1f, 0x74);
+}
+
+/* Not in the DOS game: move everything at the display's frame rate. See sdl/scene.c. */
+void ToggleSmoothMotion(void)
+{
+    PlatformSetSmoothMotion(!PlatformGetSmoothMotion());
+    DrawTextFrame(0x14, 0x4c, 0x10, 0x40, 2, 4, 0);
+    DrawLargeBackedTextLine("SMOOTH MOTION", 7, 0x5c, 0, 0, 0);
+    if (PlatformGetSmoothMotion()) DrawTextLine(" Smooth motion is ON   ", 8, 0x74, 2, 0);
+    else DrawTextLine(" Smooth motion is OFF  ", 8, 0x74, 4, 0);
     lastScancode = 0x80;
     WaitSpinner(2, 0x1f, 0x74);
 }

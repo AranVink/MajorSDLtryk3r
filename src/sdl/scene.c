@@ -7,12 +7,18 @@
  */
 
 /*
- * THE PLAYFIELD, DRAWN AGAIN
+ * THE PLAYFIELD, SMOOTHER AND WIDER
  *
- * While the game draws a frame of a level on the EGA, this file writes down what it
- * draws: a list of tiles with their positions, marked with the object they belong to.
- * From this list, the playfield can be drawn again, larger and wider than on the EGA's
+ * The game computes about 13 frames a second, and moves things sideways by 8 pixels
+ * at a time. None of that changes here. While it draws a frame on the EGA, this file
+ * writes down what it draws: a list of tiles with their positions, marked with the
+ * object they belong to. From two of these lists, the playfield can be drawn again at
+ * any moment in between, in more detail than the EGA's pixels, and wider than the EGA's
  * screen. The game never looks at the result.
+ *
+ * What is shown always lies between the last two frames, so other objects than the
+ * player's ship arrive one frame late. The ship does not wait: the game has already
+ * worked out where it will be in the next frame, so it moves there right away.
  *
  * The maps are only as wide as the original playfield. Beside it, the wide picture shows
  * the scenery mirrored, a bit darker, because the ship cannot fly there.
@@ -27,6 +33,7 @@
 #define STATUS_Y    192                 /* the status line */
 #define MAX_OPS     2048
 #define MAX_GROUPS  256
+#define MAX_SLOTS   64
 #define MAP_ROWS    13                  /* one above the top row, one below the bottom */
 #define TILE        16
 #define CLEAR       0xff                /* a transparent pixel of a decoded tile */
@@ -40,18 +47,23 @@ typedef struct {
     word ega;                           /* OP_SOLID: address of the tile */
     const byte *src;
     int16 x, y;                         /* pixels from the playfield's corner */
+    int16 dx, dy;                       /* how far it came since the last frame */
     int16 group;
 } Op;
 
 typedef struct {
     byte kind, slot;
+    word number;                        /* tells apart objects that used the same slot */
     int16 x, y;                         /* the object's position when it was marked */
     int firstOp, opCount;
+    int16 step, lastStep;               /* sideways movement in this frame and the last */
+    int16 sway, lastSway;               /* see EvenOut() */
 } Group;
 
 typedef struct {
     word cells[MAP_ROWS][16];
-    int16 fine, anim;
+    int32 position;                     /* grows as the map moves down */
+    int16 fine, anim, moved;
 } Layer;
 
 typedef struct {
@@ -59,13 +71,17 @@ typedef struct {
     Group groups[MAX_GROUPS];
     int opCount, groupCount;
     Layer layers[2];                    /* back, front */
+    int16 playerX, playerY;             /* where the ship was drawn */
+    int16 aheadX, aheadY;               /* its next movement */
 } Frame;
 
 static Frame frames[2];
 static Frame *current = &frames[0];     /* complete, on the screen */
 static Frame *next = &frames[1];        /* being recorded */
-static int isRecording = 0, isSuspended = 0, hasCurrent = 0;
+static int isRecording = 0, isSuspended = 0, hasCurrent = 0, isCut = 1;
 static int recordedPage;
+static word slotNumbers[SCENE_KINDS][MAX_SLOTS];
+static double shownSince;               /* PlatformTicks() */
 
 static enum { PLAIN, SHUTTERS, HELD, MOVING } mode = PLAIN;
 static int shutterPhase[2];
@@ -98,10 +114,17 @@ void SceneObject(int kind, int slot, int column, int y)
     memset(group, 0, sizeof(*group));
     group->kind = kind;
     group->slot = slot;
+    group->number = slotNumbers[kind][slot];
     group->x = column * 8;
     group->y = y;
     group->firstOp = next->opCount;
+    if (kind == SCENE_PLAYER) {
+        next->playerX = playerX * 8;
+        next->playerY = playerY;
+    }
 }
+
+void SceneNewObject(int kind, int slot) { slotNumbers[kind][slot]++; }
 
 void SceneBegin(void)
 {
@@ -123,6 +146,7 @@ static void RecordMap(Layer *layer, word column, word row, int16 fineScroll)
 
     for (r = 0; r < MAP_ROWS; r++) memcpy(layer->cells[r], cell + r * mapWidth, sizeof(layer->cells[r]));
     layer->fine = fineScroll / 40;
+    layer->position = layer->fine - row / mapWidth * TILE;
     layer->anim = animTileOffset;
 }
 
@@ -235,6 +259,7 @@ void SceneShutters(int page, int phase)
     page = page != 0;
     shutterPhase[page] = phase % 3;
     mode = SHUTTERS;
+    isCut = 1;
     if (isRecording && page == recordedPage) {
         Op *op;
 
@@ -249,12 +274,133 @@ void SceneShutters(int page, int phase)
 void ScenePlain(void)
 {
     mode = PLAIN;
+    isCut = 1;
 }
 
 /* SelectActivePage() was called: unless SceneShow() follows, it shows a message. */
 void ScenePageShown(void)
 {
     if (mode == MOVING) mode = HELD;
+}
+
+/*
+ * Movement
+ */
+
+static int FirstColumn(const Op *op)
+{
+    int col, row, bit;
+
+    if (op->kind != OP_MASKED && op->kind != OP_INTENSITY) return 0;
+    for (col = 0; col < op->cols; col++) {
+        int bits = 0;
+
+        for (row = 0; row < op->rows; row++) bits |= op->src[(row * op->cols + col) * 5];
+        for (bit = 0; bit < 8; bit++) if (bits & (0x80 >> bit)) return col * 8 + bit;
+    }
+    return 0;
+}
+
+static const Group *FindGroup(const Frame *frame, const Group *group)
+{
+    int i;
+
+    for (i = 0; i < frame->groupCount; i++) {
+        const Group *other = &frame->groups[i];
+
+        if (other->kind == group->kind && other->slot == group->slot && other->number == group->number) return other;
+    }
+    return NULL;
+}
+
+/* Objects that fly at less than 8 pixels a frame move by 8 in every other frame. Shift
+   them by 2 back and forth, and they move by 4 in every frame. */
+static int EvenOut(Group *group, const Group *last)
+{
+    int step = group->step, before = last->step, first = last->lastStep;
+
+    if (abs(step) == 8 && before == 0 && first == step) return step > 0 ? -2 : 2;
+    if (step == 0 && abs(before) == 8 && first == 0) return before > 0 ? 2 : -2;
+    return 0;
+}
+
+static void FindMovement(Frame *frame, const Frame *before)
+{
+    int g, i;
+
+    for (g = 0; g < frame->groupCount; g++) {
+        Group *group = &frame->groups[g];
+        const Group *last = isCut || group->kind == SCENE_NOTHING ? NULL : FindGroup(before, group);
+        Op *ops = &frame->ops[group->firstOp];
+        int dx = 0, dy = 0, isAttached = group->kind == SCENE_PLAYER || group->kind == SCENE_SHIELD;
+
+        if (last != NULL) {
+            dx = group->x - last->x;
+            dy = group->y - last->y;
+        } else if (!isCut && group->opCount > 0 && (group->kind == SCENE_SHOT || group->kind == SCENE_BULLET)) {
+            /* These move before they are drawn, also the first time. */
+            dx = ops[0].x + FIELD_X - group->x;
+            dy = ops[0].y + FIELD_Y - group->y;
+        }
+        if (abs(dx) > 48 || abs(dy) > 48) {
+            last = NULL;
+            dx = dy = 0;
+        }
+
+        for (i = 0; i < group->opCount; i++) {
+            Op *op = &ops[i];
+
+            op->dx = dx;
+            op->dy = dy;
+            if (last != NULL && last->opCount == group->opCount) {
+                const Op *from = &before->ops[last->firstOp + i];
+                int x = op->x - from->x, y = op->y - from->y;
+
+                /* Some bullets have pictures that are half a step apart. */
+                if (group->kind == SCENE_BULLET) x += FirstColumn(op) - FirstColumn(from);
+                if (abs(x - dx) <= 16 && abs(y - dy) <= 12) {
+                    op->dx = x;
+                    op->dy = y;
+                }
+            }
+            /* What belongs to the ship moves along with it, see DrawOp(). */
+            if (isAttached) {
+                op->dx -= dx;
+                op->dy -= dy;
+            }
+        }
+        if (last != NULL && !isAttached && group->opCount > 0) {
+            group->step = ops[0].dx;
+            group->lastStep = last->step;
+            group->lastSway = last->sway;
+            group->sway = EvenOut(group, last);
+        }
+    }
+
+    for (i = 0; i < 2; i++) {
+        Layer *layer = &frame->layers[i];
+        int32 moved = layer->position - before->layers[i].position;
+
+        /* Where the map loops, it goes on at the same speed. */
+        if (moved < 0 || moved > TILE) moved = before->layers[i].moved;
+        layer->moved = isCut ? 0 : moved;
+    }
+}
+
+/* The game moved the ship after drawing it. Add what UpdatePlayer() will do. */
+static void LookAhead(Frame *frame)
+{
+    int x = playerX, y = playerY;
+
+    if (isFlyingIn == 1 && y > 144) y -= 2;
+    if (powerLevel == 20 || isBossDefeated == 1) {
+        if (x < 16) x++;
+        else if (x > 16) x--;
+        if (y > 0) y -= 6;
+    }
+    frame->aheadX = x * 8 - frame->playerX;
+    frame->aheadY = y - frame->playerY;
+    if (isCut || deathState != 0 || abs(frame->aheadX) > 48 || abs(frame->aheadY) > 48) frame->aheadX = frame->aheadY = 0;
 }
 
 /* The game shows the page it has just finished. */
@@ -267,17 +413,23 @@ void SceneShow(void)
         if (mode == HELD) mode = MOVING;
         return;
     }
+    if (!hasCurrent) isCut = 1;
+    FindMovement(shown, current);
+    LookAhead(shown);
     next = current;
     current = shown;
     isRecording = 0;
     hasCurrent = 1;
+    isCut = 0;
     mode = MOVING;
+    shownSince = PlatformTicks();
 }
 
 /* The level is over; the last picture stays until something else is drawn. */
 void SceneEnd(void)
 {
     isRecording = 0;
+    isCut = 1;
     hasCurrent = 0;
 }
 
@@ -289,6 +441,16 @@ void SceneEnd(void)
 static byte *canvas = NULL;
 static size_t canvasSize = 0;
 static int wing, scale, canvasW, canvasH;
+static double elapsed;                  /* 0 to 1, from the last frame to this one */
+
+/* Whole pixels of the canvas; the same rounding for everything keeps things together. */
+static int ToCanvas(double position)
+{
+    double scaled = position * scale + 0.5;
+    int whole = (int)scaled;
+
+    return whole > scaled ? whole - 1 : whole;
+}
 
 static void DecodeMasked(const byte *src, byte *pixels, int rows, int cols)
 {
@@ -366,7 +528,7 @@ static void DrawMap(const Layer *layer)
     int row, col, c;
 
     for (row = 0; row < MAP_ROWS; row++) {
-        int top = ((row - 1) * TILE + layer->fine - FIELD_Y) * scale;
+        int top = ToCanvas((row - 1) * TILE + layer->fine - FIELD_Y - layer->moved * (1 - elapsed));
 
         for (col = 0; col < 16; col++) {
             word cell = layer->cells[row][col];
@@ -438,24 +600,39 @@ static void DrawPlanes(const Op *op)
 
 static void DrawOp(const Frame *frame, const Op *op)
 {
+    const Group *group = &frame->groups[op->group];
     byte pixels[TILE * TILE];
-    int x = (wing + op->x) * scale, y = op->y * scale, i;
+    double left = 1 - elapsed, x, y;
+    int i;
+
+    x = op->x - op->dx * left;
+    y = op->y - op->dy * left;
+    if (group->kind == SCENE_PLAYER || group->kind == SCENE_SHIELD) {
+        /* elapsed is 1 when nothing moves; the ship is then where it was drawn. */
+        if (elapsed < 1) {
+            x += frame->aheadX * elapsed;
+            y += frame->aheadY * elapsed;
+        }
+    } else if (elapsed < 1) {
+        x += group->sway * elapsed + group->lastSway * left;
+    }
+    x += wing;
 
     switch (op->kind) {
     case OP_MASKED:
     case OP_INTENSITY:
         DecodeMasked(op->src, pixels, op->rows, op->cols);
-        Blit(pixels, op->cols * 8, op->rows, x, y, 0, op->kind == OP_MASKED ? 15 : 8);
+        Blit(pixels, op->cols * 8, op->rows, ToCanvas(x), ToCanvas(y), 0, op->kind == OP_MASKED ? 15 : 8);
         break;
     case OP_SOLID:
         EgaDecodeTile(op->ega, pixels);
-        Blit(pixels, TILE, TILE, x, y, 0, 15);
+        Blit(pixels, TILE, TILE, ToCanvas(x), ToCanvas(y), 0, 15);
         break;
     case OP_GLYPH:
         for (i = 0; i < op->rows * op->cols * 8; i++) {
             pixels[i] = ((op->src[i / 8] ^ op->odd) & (0x80 >> i % 8)) ? op->color & 15 : CLEAR;
         }
-        Blit(pixels, op->cols * 8, op->rows, x, y, 0, 15);
+        Blit(pixels, op->cols * 8, op->rows, ToCanvas(x), ToCanvas(y), 0, 15);
         break;
     case OP_PLANES: DrawPlanes(op); break;
     case OP_PATTERN: DrawPattern(op); break;
@@ -467,7 +644,7 @@ static void DrawOp(const Frame *frame, const Op *op)
 }
 
 /* Returns false if there is no memory. */
-static int DrawPlayfield(void)
+static int DrawPlayfield(double when)
 {
     const Frame *frame = mode == HELD && isRecording ? next : current;
     size_t size;
@@ -483,6 +660,7 @@ static int DrawPlayfield(void)
         if (canvas == NULL) return 0;
     }
     memset(canvas, 0, size);
+    elapsed = when;
     if (mode == SHUTTERS) DrawShutters(shutterPhase[EgaDisplayPage()]);
     else for (i = 0; i < frame->opCount; i++) DrawOp(frame, &frame->ops[i]);
     return 1;
@@ -490,8 +668,17 @@ static int DrawPlayfield(void)
 
 int SceneIsLevel(void) { return mode != PLAIN; }
 
+static double Elapsed(void)
+{
+    double passed = (PlatformTicks() - shownSince) / (frameDelay > 0 ? frameDelay : 1);
+
+    return passed < 0 ? 0 : passed > 1 ? 1 : passed;
+}
+
+int SceneIsMoving(void) { return mode == MOVING && hasCurrent; }
+
 /* Draw the whole screen, 320 + 2 * wingWidth by 200 pixels, `size` times as large. */
-int SceneRender(dword *out, int wingWidth, int size)
+int SceneRender(dword *out, int wingWidth, int size, int isSmooth)
 {
     static byte page[320 * 200];
     dword colors[16], dark[16], *line = out;
@@ -499,7 +686,7 @@ int SceneRender(dword *out, int wingWidth, int size)
 
     wing = wingWidth;
     scale = size;
-    if (!DrawPlayfield()) return 0;
+    if (!DrawPlayfield(isSmooth && SceneIsMoving() ? Elapsed() : 1)) return 0;
     EgaDecodePage(page);
     EgaGetColors(colors);
     for (i = 0; i < 16; i++) {
@@ -557,7 +744,7 @@ int SceneCompare(void)
     if (mode != MOVING || !hasCurrent) return 0;
     wing = 0;
     scale = 1;
-    DrawPlayfield();
+    DrawPlayfield(1);
     EgaDecodePage(page);
     for (y = 0; y < FIELD_H; y++) {
         for (x = 0; x < FIELD_W; x++) {

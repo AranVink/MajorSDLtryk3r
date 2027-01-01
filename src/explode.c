@@ -28,6 +28,7 @@ void NewExplosion(int16 x, int16 y, int16 kind)
             explosions[i].y = y;
             explosions[i].active = kind;
             explosions[i].timer = 0;
+            SDL_ONLY(SceneNewObject(SCENE_EXPLOSION, i);)
             i = 50;
         }
     }

@@ -319,6 +319,7 @@ void ShowGameRedefineMenu(void);
 void ShowMusicJukebox(void);
 void ToggleAspectRatio(void);
 void ToggleWidescreen(void);
+void ToggleSmoothMotion(void);
 void ToggleMusic(void);
 void ShowPreviews(byte n);
 void ShowOrderingInformation(void);

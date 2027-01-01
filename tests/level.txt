@@ -17,6 +17,9 @@
 13010 key 1c
 13310 key 01
 13400 down 1d
-13690 size 1600x1000
-13700 window level.bmp
-13710 quit -
+13700 window a.bmp
+13702 window b.bmp
+13704 window c.bmp
+13710 size 1600x1000
+13720 window level.bmp
+13730 quit -

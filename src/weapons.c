@@ -42,6 +42,7 @@ void FireSpecialWeapon(int16 x, int16 y, int16 kind)
                 specialWeaponPathPos[i] = 0;
                 specialWeaponSubStep[i] = 0;
                 specialWeaponKind[i] = kind;
+                SDL_ONLY(SceneNewObject(SCENE_CARRIER, i);)
                 i = 2;
             }
         }
@@ -174,6 +175,7 @@ void FireEnemyBullet(int16 x, int16 y, int16 dir)
             enemyBullets[i].y = y;
             enemyBullets[i].active = dir + 1;
             enemyBullets[i].timer = 0;
+            SDL_ONLY(SceneNewObject(SCENE_BULLET, i);)
             i = 20;
         }
     }
@@ -375,6 +377,7 @@ void AddPlayerShot(int16 x, int16 y, int16 w, int16 h, int16 kind)
                 break;
             }
             playerShotCount++;
+            SDL_ONLY(SceneNewObject(SCENE_SHOT, i);)
             i = 35;
         }
     }

@@ -31,6 +31,7 @@ void NewSceneryObject(int16 a, int16 b, int16 c, int16 d, int16 e, int16 f)
             sceneryUnused[i] = 0;
             sceneryTile1[i] = e;
             sceneryTile2[i] = f;
+            SDL_ONLY(SceneNewObject(SCENE_SCENERY, i);)
             i = 20;
         }
     }
@@ -284,6 +285,7 @@ void UpdateTurrets(void)
             case 1:
                 if (IsFrontLayerRow(turrets[i].x, turrets[i].y)) {
                     turrets[i].active = 2;
+                    SDL_ONLY(SceneNewObject(SCENE_TURRET, i);)
                     turrets[i].x = abs(frontLayerColumn - turrets[i].x) + 2;
                     turrets[i].y = frontScrollSpeed;
                 }
@@ -356,6 +358,7 @@ int16 UpdateMiniBoss(void)
     case 1:
         if (IsFrontLayerRow(miniBossX, miniBossY)) {
             miniBossState = 2;
+            SDL_ONLY(SceneNewObject(SCENE_MINI_BOSS, 0);)
             miniBossX = 31;
             miniBossY = 32;
             miniBossPathPos = 0;
