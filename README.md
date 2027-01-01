@@ -32,7 +32,7 @@ program's directory, and `data/` next to the program.
 | `--data DIR`   | directory with the `VOLUMExy.MSx` files; only ever read      |
 | `--save DIR`   | directory for high scores, saved games and settings          |
 | `--fullscreen` | start in full screen                                         |
-| `--scale N`    | window size, N x 320 by N x 240 (default 3)                  |
+| `--scale N`    | window height, N x 240 (default 3)                           |
 
 High scores, saved games and settings go to `~/.local/share/strykore/` unless `--save`
 says otherwise. They have the DOS game's format. To continue DOS saves, copy
@@ -54,13 +54,19 @@ says otherwise. They have the DOS game's format. To continue DOS saves, copy
 Fire was Alt in the DOS game. Here it starts out as Ctrl, because many desktops take
 Alt+Space (fire and bomb) for themselves. Change the keys under Game Options.
 
+### Widescreen
+
+Levels can fill a wide window. This is off by default: *Widescreen* under Game Options turns it on
+and off. Levels are only as wide as the original screen, so the parts on both sides are the edges of
+the level, mirrored and darker. They are only for show: the ship and its enemies fly no further than
+they did. The menus and the story keep their shape.
+
 ### Aspect ratio
 
 The game's 320x200 picture filled a 4:3 monitor, so its pixels were taller than they were
 wide. The picture is corrected for that by default, with the same rules as
 [RigelEngine](https://github.com/lethal-guitar/RigelEngine). *Aspect Ratio* under Game
-Options switches to square pixels at a whole scale, and back. The choice is kept in
-`display.ms`, in the save directory.
+Options switches to square pixels at a whole scale, and back.
 
 ## Building for Windows
 

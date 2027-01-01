@@ -5,7 +5,8 @@
 #   1. menus: a scripted run with AddressSanitizer and UBSan: title, menu, new
 #      game, save a game, play on, quit.
 #   2. aspect: the "Aspect Ratio" option changes the picture's shape and is saved.
-#   3. traces: play all 12 demos and all 36 levels, and compare every frame's game
+#   3. widescreen: "Widescreen" is off, changes and is saved, and gives a level more width.
+#   4. traces: play all 12 demos and all 36 levels, and compare every frame's game
 #      state and video memory with what the DOS build did (dos-trace.sha256; see
 #      src/trace.c). Every 16th frame, scene.c has to draw the same picture as the EGA.
 #
@@ -41,6 +42,25 @@ aspect() {
         [ "$(python3 "$ROOT/tests/picture-area.py" off.bmp)" = 960x600+160+60 ]
 }
 
+widescreen() {
+    local i
+    mkdir -p "$OUT/widescreen/save" "$OUT/widescreen/level"; cd "$OUT/widescreen" || return 1
+    ASAN_OPTIONS=detect_leaks=0 SDL_RENDER_DRIVER=software STRYKORE_SCRIPT=$ROOT/tests/widescreen.txt \
+        timeout -s KILL 60 "$ROOT/build/asan/strykore" --data "$DATA" --save save > out.txt 2>&1 || return 1
+    for i in 0 1; do
+        echo "widescreen $i" > level/display.ms
+        ASAN_OPTIONS=detect_leaks=0 SDL_RENDER_DRIVER=software STRYKORE_SCRIPT=$ROOT/tests/level.txt \
+            timeout -s KILL 60 "$ROOT/build/asan/strykore" --data "$DATA" --save level >> out.txt 2>&1 || return 1
+        mv level.bmp level-$i.bmp
+    done
+    ! grep -E 'runtime error|ERROR' out.txt &&
+        [ "$(tr -d '\r' < save/display.ms)" = $'aspect_correction 1\nwidescreen 1' ] &&
+        [ "$(python3 "$ROOT/tests/picture-area.py" off.bmp)" = 960x720+0+0 ] &&
+        [ "$(python3 "$ROOT/tests/picture-area.py" on.bmp)" = 960x720+160+0 ] &&
+        [ "$(python3 "$ROOT/tests/picture-area.py" level-1.bmp)" = 1600x960+0+40 ] &&
+        [ "$(python3 "$ROOT/tests/picture-area.py" level-0.bmp)" = 1333x960+133+40 ]
+}
+
 trace() {   # EXPECTED_SHA256 NAME
     mkdir -p "$OUT/$2/save"; cd "$OUT/$2" || return 1
     TRACE=$2 TRACE_SCENE=16 timeout -s KILL 60 "$ROOT/build/trace/strykore" --data "$DATA" --save save > out.txt 2>&1
@@ -51,8 +71,10 @@ export -f trace; export ROOT DATA OUT
 
 (menus) & menus=$!
 (aspect) & aspect=$!
+(widescreen) & widescreen=$!
 if wait $menus; then echo "ok   menus"; else echo "FAIL menus ($OUT/menus/out.txt)"; failed=1; fi
 if wait $aspect; then echo "ok   aspect"; else echo "FAIL aspect ($OUT/aspect/out.txt)"; failed=1; fi
+if wait $widescreen; then echo "ok   widescreen"; else echo "FAIL widescreen ($OUT/widescreen/out.txt)"; failed=1; fi
 xargs -P "$JOBS" -n 2 bash -c 'trace "$0" "$1"' < "$ROOT/tests/dos-trace.sha256" || failed=1
 [ $failed -eq 0 ] && echo "all tests passed"
 exit $failed

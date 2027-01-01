@@ -116,6 +116,9 @@ void PlatformError(const char *message);    /* tell the player, also without a t
 /* 4:3 picture, as on an EGA monitor (the default), or square pixels */
 int  PlatformGetAspectCorrection(void);
 void PlatformSetAspectCorrection(int enabled);
+/* Fill a wide window during the levels (not the default) */
+int  PlatformGetWidescreen(void);
+void PlatformSetWidescreen(int enabled);
 void PlatformShowText(const byte *cells, int rows);
 
 /* The PC's I/O ports: EGA (3C4h, 3CEh), game port (201h), PIT channel 2 and
