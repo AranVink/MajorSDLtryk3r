@@ -22,6 +22,7 @@ Included by unit1.c (module 1135); see there.
 int16 LoadFullscreenImage(char *name)
 {
     FILE *fp = OpenGroupEntry(name, "rb");
+    SDL_ONLY(ScenePlain();)
 
     fread(fullscreenImage, 32000, 1, fp);
     fclose(fp);
@@ -280,6 +281,7 @@ void pascal FillDrawPage(int16 color, register int16 delay)
     int16 intensity = 0;
     register int16 i;
 
+    SDL_ONLY(ScenePlain();)
     if (1 & color) blue = 0xff;
     if (2 & color) green = 0xff;
     if (4 & color) red = 0xff;

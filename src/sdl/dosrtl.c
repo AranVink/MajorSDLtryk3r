@@ -88,6 +88,19 @@ FILE *DosFopen(const char *name, const char *mode)
     return fopen(path, binaryMode);
 }
 
+int DosReplaceSave(const char *from, const char *to)
+{
+    char source[PATH_MAX], target[PATH_MAX];
+
+    if (!FindFile(source, sizeof(source), savePath, from)) return 0;
+    if (!FindFile(target, sizeof(target), savePath, to) &&
+        snprintf(target, sizeof(target), "%s/%s", savePath, to) >= (int)sizeof(target)) return 0;
+#ifdef _WIN32
+    remove(target);             /* rename() does not replace files there */
+#endif
+    return rename(source, target) == 0;
+}
+
 int DosFclose(FILE *fp) { return fp == NULL ? EOF : fclose(fp); }
 
 size_t DosFread(void *dest, size_t size, size_t count, FILE *fp)
@@ -149,6 +162,10 @@ int16 DosRand(void)
 }
 
 void DosSrand(word seed) { randSeed = seed; }
+
+/* For quick saves */
+dword DosGetRandSeed(void) { return randSeed; }
+void DosSetRandSeed(dword seed) { randSeed = seed; }
 
 char *DosUltoa(dword value, byte *text, int radix)
 {

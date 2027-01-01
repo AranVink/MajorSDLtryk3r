@@ -29,6 +29,7 @@ __declspec(dllimport) int __stdcall AttachConsole(unsigned long pid);
 #define FRAME_NS        (SDL_NS_PER_SECOND / 70)    /* the EGA's refresh rate */
 #define MAX_LAG_NS      (SDL_NS_PER_SECOND / 5)
 #define KEY_QUEUE_SIZE  64
+#define MAX_WING        128     /* playfield added on each side, at most */
 
 static SDL_Window   *window = NULL;
 static SDL_Renderer *renderer = NULL;
@@ -37,7 +38,10 @@ static SDL_Gamepad  *gamepad = NULL;
 static int  isGamepadNew = 0;
 static int  isFullscreen = 0;
 static int  windowScale = 3;
+static int  textureW = 0, textureH = 0;
 static int  isAspectCorrected = 1;
+static int  isWidescreen = 0;
+static int  isSmooth = 1;
 static int  needsRedraw = 1;
 
 static byte keyQueue[KEY_QUEUE_SIZE];
@@ -45,6 +49,10 @@ static unsigned keyHead = 0, keyTail = 0;
 static byte keyboardPort = 0;
 
 static Uint64 nextTick = 0, nextFrame = 0;
+static Uint64 tickLength = SDL_NS_PER_SECOND / 140, lastTick = 0;
+static Uint64 tickCount = 0;
+static Uint64 frameLength = FRAME_NS;   /* between two pictures */
+static int  hasVSync = 0;
 
 /* Game port: how many more reads each axis bit stays set after a trigger */
 static int stickCountX = 0, stickCountY = 0;
@@ -130,6 +138,7 @@ static byte ToPCScancode(SDL_Scancode code)
 
 static void QueueKey(byte code)
 {
+    if (QuickKey(code)) return;
     if (code == 0 || (code & 0x7f) == 0 || keyHead - keyTail >= KEY_QUEUE_SIZE) return;
     keyQueue[keyHead++ % KEY_QUEUE_SIZE] = code;
 }
@@ -176,6 +185,8 @@ static void HandleGamepadButton(const SDL_GamepadButtonEvent *event)
     if (event->button == SDL_GAMEPAD_BUTTON_BACK) QueueKey(SCANCODE_ESC | up);
 }
 
+static void SetFrameRate(void);
+
 static void PollEvents(void)
 {
     SDL_Event event;
@@ -202,6 +213,9 @@ static void PollEvents(void)
         case SDL_EVENT_MOUSE_MOTION:
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             NowPlayingHandleMouse(renderer, &event);
+            break;
+        case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            SetFrameRate();
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             ReleaseKeys();
@@ -241,11 +255,36 @@ static void PollEvents(void)
  * wide. With the correction on, the picture is the largest 4:3 one that fits, in
  * steps of 8 pixels. With it off, pixels are square, at the largest whole scale.
  * These are RigelEngine's rules for its "Aspect ratio correction" option.
+ *
+ * A wide picture has `*wing` more pixels on both sides, as many as fit. Without room for
+ * any, or with `wing` NULL, it is the usual one.
  */
-static SDL_FRect PictureArea(int width, int height)
+static SDL_FRect PictureArea(int width, int height, int *wing)
 {
     SDL_FRect area;
 
+    if (wing != NULL) {
+        float unit;             /* the size of a pixel, sideways */
+        int rows;
+
+        if (isAspectCorrected) {
+            rows = height - height % 8;
+            unit = rows / 240.0f;
+        } else {
+            unit = SDL_min(width / SCREEN_W, height / SCREEN_H);
+            rows = SCREEN_H * unit;
+        }
+        *wing = unit > 0 ? SDL_clamp(((int)(width / unit) - SCREEN_W) / 2, 0, MAX_WING) : 0;
+        if (*wing > 0) {
+            area.w = SDL_roundf((SCREEN_W + 2 * *wing) * unit);
+            /* Rather a bit wider pixels than thin black bars */
+            if (isAspectCorrected && width - area.w < 2 * unit) area.w = width;
+            area.h = rows;
+            area.x = SDL_floorf((width - area.w) / 2);
+            area.y = SDL_floorf((height - area.h) / 2);
+            return area;
+        }
+    }
     if (isAspectCorrected) {
         if (width * 3 > height * 4) {
             area.h = SDL_max(height - height % 8, 1);
@@ -267,70 +306,158 @@ static SDL_FRect PictureArea(int width, int height)
     return area;
 }
 
+/* 16:9 or 4:3 */
+static int WindowWidth(int height, int isWide) { return isWide ? height * 16 / 9 : height * 4 / 3; }
+
+/* Follow the display for smooth motion. The game itself needs no more than the EGA. */
+static void SetFrameRate(void)
+{
+    const SDL_DisplayMode *display = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    float rate = display != NULL && display->refresh_rate > 0 ? display->refresh_rate : 60;
+
+    hasVSync = SDL_SetRenderVSync(renderer, isSmooth ? 1 : 0) && isSmooth;
+    frameLength = isSmooth ? (Uint64)(SDL_NS_PER_SECOND / rate) : FRAME_NS;
+}
+
 int PlatformGetAspectCorrection(void) { return isAspectCorrected; }
 
-/* The choice has its own file: CONFIG.MS keeps the DOS game's format. */
-void PlatformSetAspectCorrection(int enabled)
+/* The choices have their own file: CONFIG.MS keeps the DOS game's format. */
+static void SaveDisplaySettings(void)
 {
     FILE *fp = fopen("display.ms", "w");
 
-    isAspectCorrected = enabled;
     needsRedraw = 1;
     if (fp == NULL) return;
-    fprintf(fp, "aspect_correction %d\r\n", enabled);
+    fprintf(fp, "aspect_correction %d\r\n", isAspectCorrected);
+    fprintf(fp, "widescreen %d\r\n", isWidescreen);
+    fprintf(fp, "smooth_motion %d\r\n", isSmooth);
     fclose(fp);
+}
+
+void PlatformSetAspectCorrection(int enabled)
+{
+    isAspectCorrected = enabled;
+    SaveDisplaySettings();
+}
+
+int PlatformGetWidescreen(void) { return isWidescreen; }
+
+/* A window that still has the shape of the other setting changes with it. */
+void PlatformSetWidescreen(int enabled)
+{
+    int width, height;
+
+    isWidescreen = enabled;
+    SaveDisplaySettings();
+    if (window == NULL || (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) return;
+    SDL_GetWindowSize(window, &width, &height);
+    if (abs(width - WindowWidth(height, !enabled)) <= 2) SDL_SetWindowSize(window, WindowWidth(height, enabled), height);
+}
+
+int PlatformGetSmoothMotion(void) { return isSmooth; }
+
+void PlatformSetSmoothMotion(int enabled)
+{
+    isSmooth = enabled;
+    SaveDisplaySettings();
+    SetFrameRate();
 }
 
 static void LoadDisplaySettings(void)
 {
     FILE *fp = fopen("display.ms", "r");
+    char name[32];
     int value;
 
     if (fp == NULL) return;
-    if (fscanf(fp, "aspect_correction %d", &value) == 1) isAspectCorrected = value != 0;
+    while (fscanf(fp, "%31s %d", name, &value) == 2) {
+        if (strcmp(name, "aspect_correction") == 0) isAspectCorrected = value != 0;
+        if (strcmp(name, "widescreen") == 0) isWidescreen = value != 0;
+        if (strcmp(name, "smooth_motion") == 0) isSmooth = value != 0;
+    }
     fclose(fp);
 }
 
-static void Present(void)
+/* Make `texture` the right size. */
+static int PrepareTexture(int width, int height)
+{
+    if (texture != NULL && width == textureW && height == textureH) return 1;
+    SDL_DestroyTexture(texture);
+    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
+    if (texture == NULL) return 0;
+    textureW = width;
+    textureH = height;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_PIXELART);
+#else
+    SDL_SetTextureScaleMode(texture, width > SCREEN_W + 2 * MAX_WING ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+#endif
+    return 1;
+}
+
+/* Draw a frame of a level, wide or smooth or both, straight into the texture. */
+static int DrawScene(int wing, int size)
+{
+    static dword *pixels = NULL;
+    static size_t allocated = 0;
+    size_t needed = (size_t)(SCREEN_W + 2 * wing) * SCREEN_H * size * size * sizeof(dword);
+
+    if (needed > allocated) {
+        free(pixels);
+        pixels = malloc(needed);
+        allocated = pixels != NULL ? needed : 0;
+        if (pixels == NULL) return 0;
+    }
+    if (!SceneRender(pixels, wing, size, isSmooth)) return 0;
+    if (!PrepareTexture((SCREEN_W + 2 * wing) * size, SCREEN_H * size)) return 0;
+    return SDL_UpdateTexture(texture, NULL, pixels, (SCREEN_W + 2 * wing) * size * sizeof(dword));
+}
+
+/* Returns false if the picture is the same as before. */
+static int Present(void)
 {
     static dword pixels[SCREEN_W * SCREEN_H];
+    int isScene = SceneIsLevel() && (isWidescreen || isSmooth);
 
-    if (renderer == NULL) return;
+    if (renderer == NULL) return 0;
     if (NowPlayingHasChanged()) needsRedraw = 1;
-    if (EgaRender(pixels, needsRedraw)) {
+    if (EgaHasChanged() || (isScene && isSmooth && SceneIsMoving())) needsRedraw = 1;
+    if (needsRedraw) {
         SDL_FRect area;
-        int width, height;
+        int width, height, wing = 0;
 
-        SDL_UpdateTexture(texture, NULL, pixels, SCREEN_W * sizeof(dword));
-        SDL_RenderClear(renderer);
         SDL_GetRenderOutputSize(renderer, &width, &height);
-        area = PictureArea(width, height);
+        area = PictureArea(width, height, isScene && isWidescreen ? &wing : NULL);
+        if (isScene && wing == 0 && !isSmooth) isScene = 0;
+        if (!isScene || !DrawScene(wing, isSmooth ? SDL_clamp(((int)area.h + SCREEN_H - 1) / SCREEN_H, 2, SCENE_MAX_SCALE) : 1)) {
+            area = PictureArea(width, height, NULL);
+            EgaRender(pixels, 1);
+            if (!PrepareTexture(SCREEN_W, SCREEN_H)) return 0;
+            SDL_UpdateTexture(texture, NULL, pixels, SCREEN_W * sizeof(dword));
+        }
+        SDL_RenderClear(renderer);
         SDL_RenderTexture(renderer, texture, NULL, &area);
         NowPlayingDraw(renderer, &area);
         SDL_RenderPresent(renderer);
         needsRedraw = 0;
+        return 1;
     }
+    return 0;
 }
 
 void PlatformStartVideo(void)
 {
     if (window != NULL) return;
-    if (!SDL_CreateWindowAndRenderer("Major Stryker", SCREEN_W * windowScale, 240 * windowScale,
+    if (!SDL_CreateWindowAndRenderer("Major Stryker", WindowWidth(240 * windowScale, isWidescreen), 240 * windowScale,
             SDL_WINDOW_RESIZABLE | (isFullscreen ? SDL_WINDOW_FULLSCREEN : 0), &window, &renderer)) {
         PlatformError("Cannot open a window.");
         exit(1);
     }
-    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
-        SCREEN_W, SCREEN_H);
-    if (texture == NULL) {
+    if (!PrepareTexture(SCREEN_W, SCREEN_H)) {
         PlatformError("Cannot create a texture.");
         exit(1);
     }
-#if SDL_VERSION_ATLEAST(3, 4, 0)
-    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_PIXELART);
-#else
-    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
-#endif
+    SetFrameRate();
     SDL_HideCursor();
 }
 
@@ -341,6 +468,14 @@ void PlatformStartVideo(void)
 #ifdef TESTING
 #include "testing.h"
 #endif
+
+double PlatformTicks(void)
+{
+#ifdef TESTING
+    if (testScript != NULL) return testClock;
+#endif
+    return tickCount + (double)(SDL_GetTicksNS() - lastTick) / tickLength;
+}
 
 void PlatformIdle(void)
 {
@@ -358,11 +493,8 @@ void PlatformIdle(void)
         return;
     }
 
+    /* Ticks before pictures: a picture shows the game at the time it is made. */
     now = SDL_GetTicksNS();
-    if (now >= nextFrame) {
-        Present();
-        nextFrame = now + FRAME_NS;
-    }
     if (nextTick == 0 || now > nextTick + MAX_LAG_NS) nextTick = now;
     if (now >= nextTick) {
         /* The game's clock runs at a quarter of the timer rate with an AdLib,
@@ -370,10 +502,20 @@ void PlatformIdle(void)
         dword clocks = SoundTimerDivisor() * (AdLibPresent ? adlibInterruptRate / 140 : 1);
 
         gameTickCount++;
-        nextTick += clocks * SDL_NS_PER_SECOND / PIT_CLOCK;
+        tickCount++;
+        lastTick = nextTick;
+        tickLength = clocks * SDL_NS_PER_SECOND / PIT_CLOCK;
+        nextTick += tickLength;
         return;
     }
-    SDL_DelayNS(SDL_min(nextTick, nextFrame > now ? nextFrame : nextTick) - now);
+    if (now >= nextFrame) {
+        /* With vsync, showing a picture takes until the display is ready for it. Come
+           back a bit early for the next one. */
+        nextFrame = now + frameLength;
+        if (Present() && hasVSync) nextFrame = SDL_GetTicksNS() + frameLength / 2;
+        return;
+    }
+    SDL_DelayNS(SDL_min(nextTick, nextFrame) - now);
 }
 
 /*
@@ -468,7 +610,7 @@ static void Usage(void)
         "  --data DIR      directory with the VOLUMExy.MSx files\n"
         "  --save DIR      directory for high scores, saved games and settings\n"
         "  --fullscreen    start in full screen (Alt+Enter switches)\n"
-        "  --scale N       window size, N x 320 by N x 240 (default 3)\n"
+        "  --scale N       window height, N x 240 (default 3)\n"
         "  --music [DIR]   music from your own audio files (see docs/music.md)\n"
         "  --soloist       music from Spotify Soloist (see docs/music.md, also for its terms)\n"
         "  --metal         metal versions of the title song and fanfare; with --music, or\n"

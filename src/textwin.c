@@ -167,6 +167,7 @@ void DrawTextFrame(int16 x, int16 y, int16 w, int16 h, int16 set, int16 delay, i
     int16 row, count, half, wid;
     register int16 cx;
 
+    SDL_ONLY(ScenePlain();)     /* the frame may be wider than the playfield */
     set = set * 1600 + 400;
     half = (abs)(w / 2);
     outport(0x3ce, 5);

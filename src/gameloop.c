@@ -20,6 +20,10 @@ Included by unit1.c (module 1135); see there.
 #ifdef TRACE
 void TraceFrame(void);
 void TraceRun(void);
+void TraceQuickSave(void);
+#endif
+#ifdef PLATFORM_SDL
+byte isQuickLoadChosen = 0;
 #endif
 
 /* 0B59A: "Good luck, Major Stryker." */
@@ -53,6 +57,7 @@ void FillPlayfieldWithTiles(void)
     register int16 n = x;
 
     n = drawPageNumber;
+    SDL_ONLY(SceneShutters(drawPageNumber, n);)
     for (row = 1; row < 11; row++) {
         for (x = 2; x < 34; x += 2) {
             DrawSolidTile((n % 3) * 32 + 0x4ea0, row * 640 + x);
@@ -131,6 +136,13 @@ void GameLoop(void)
     register int16 j = 11;
 
 top:
+#ifdef PLATFORM_SDL
+    QuickReset();
+    if (isQuickLoadChosen) {            /* in the main menu */
+        isQuickLoadChosen = 0;
+        if (QuickLoad()) goto frames;
+    }
+#endif
     if (restoreSlot != 20) LoadGameState(restoreSlot);
     isInLevel = 1;
     if (isNewGame == 1) {
@@ -205,7 +217,16 @@ level:
     ShowLevelStartMessage();
     if (statusIconKind == 20) ShowLevelIntro();
 
+#ifdef PLATFORM_SDL
+frames:
+#endif
     while (levelExitState != 1000 && restoreSlot == 20 && isGameOver == 0) {
+#ifdef PLATFORM_SDL
+#ifdef TRACE
+        TraceQuickSave();
+#endif
+        QuickUpdate();
+#endif
         frameMod13++;
         if (frameMod13 > 12) {
             frameMod13 = 0;
@@ -232,17 +253,25 @@ level:
             SelectDrawPage(drawPageNumber = !drawPageNumber);
             SelectActivePage(!drawPageNumber);
         }
+        SDL_ONLY(SceneShow();)
 #ifdef TRACE
         TraceFrame();
 #endif
+        SDL_ONLY(QuickAllow(1);)
         while (gameTickCount < frameDelay)
             IDLE();  /* VOID */
+        SDL_ONLY(QuickAllow(0);)
         frameDelay = j;
         gameTickCount = 0;
         j = 1;
         drawPageOffset = !drawPageNumber << 13;
+        SDL_ONLY(SceneBegin();)
+        SDL_ONLY(SceneSuspend();)
         DrawBackdropTopRow();
+        SDL_ONLY(SceneLayer(SCENE_BACKDROP);)
+        SDL_ONLY(SceneSuspend();)
         DrawMapRegion();
+        SDL_ONLY(SceneLayer(SCENE_BACK);)
         if (isLightningLevel != 0) {
             if (lightningTimer1 <= 0 && isLightning1On != 0) {
                 FillPlayfield(0, 2, 16, 15);
@@ -256,7 +285,9 @@ level:
         if (isSpawningOff == 0) SpawnQueuedActorsB();
         UpdateBackLayerActors();
         UpdateCarrierActors();
+        SDL_ONLY(SceneSuspend();)
         DrawFrontLayer();
+        SDL_ONLY(SceneLayer(SCENE_FRONT);)
         if (isSpawningOff == 0) SpawnQueuedActorsA();
         DrawSceneryObjects();
         UpdateGroundActors();
@@ -277,6 +308,7 @@ level:
         UpdateOverlayActors();
         UpdateExplosions();
         UpdateEnemyBullets();
+        SDL_ONLY(SceneObjectsDone();)
         if (rapidFireTimer != 0 && rapidFire < 2) {
             rapidFire = 1;
             rapidFireTimer--;
@@ -351,6 +383,7 @@ level:
                 }
                 if ((lastScancode == SCANCODE_ESC || lastScancode == SCANCODE_Q) &&
                     demoState != 2 && exitFadeStep == 0) {
+                    SDL_ONLY(QuickEndMessage();)
                     ShowPlayfieldMessage(" QUIT GAME Y/N? ", 10);
                     SelectActivePage(drawPageNumber);
                     outport(0x3ce, 0x105);
@@ -385,6 +418,7 @@ level:
                         IDLE();  /* VOID */
                 }
                 if (isKeyTab == 0 && lastScancode == SCANCODE_P) {
+                    SDL_ONLY(QuickEndMessage();)
                     SelectActivePage(drawPageNumber);
                     outport(0x3ce, 0x105);
                     DrawStatusIcon(13, 1, 13, 1);
@@ -657,6 +691,7 @@ level:
         }
     }
 
+    SDL_ONLY(SceneEnd();)
     if (isLevelRestart == 1 && demoState == 0) goto level;
     if (restoreSlot != 20 && demoState == 0) goto top;
     if (isLevelComplete == 1 && demoState == 0 && levelNum != 11 && levelNum != 23 && levelNum != 35) {

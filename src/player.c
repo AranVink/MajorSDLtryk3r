@@ -512,6 +512,7 @@ int16 DrawPlayer(void)
     byte frame = 0;
 
     if (deathState != 0) return 0;
+    SDL_ONLY(SceneObject(SCENE_PLAYER, 0, playerX, playerY);)
 
     if (deathState == 0) {
         if (isPlayerHidden == 0 && invulnerableTime == 0) {
@@ -546,6 +547,7 @@ int16 DrawPlayer(void)
         }
     }
 
+    SDL_ONLY(SceneObject(SCENE_SHIELD, 0, playerX, playerY);)
     switch (optionType) {
     case 1:
         optionX[0] = playerX - 1;
@@ -566,6 +568,7 @@ int16 DrawPlayer(void)
         if (optionTimer < 1) SetOption(0);
 
         for (i = 0; i < 2; i++) {
+            SDL_ONLY(SceneObject(SCENE_SHIELD, i + 1, playerX, playerY);)
             switch (optionPath[optionPathPos[i]]) {
             case 1:
                 optionY[i] -= 6;

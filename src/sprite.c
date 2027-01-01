@@ -54,6 +54,16 @@ void DrawBackdropTile(int16 tile, int16 x, int16 y)
     }
 }
 
+#ifdef PLATFORM_SDL
+/* Not in the DOS game: the wide screen may show what is beside the playfield. */
+void RecordHiddenSprite(int16 tile, int16 x, int16 y)
+{
+    if (tile < 400) SceneHiddenSprite(introTiles + tile * 160, x, y);
+    else if (tile < 800) SceneHiddenSprite(actors2Tiles + (tile - 400) * 160, x, y);
+    else SceneHiddenSprite(actors3Tiles + (tile - 800) * 160, x, y);
+}
+#endif
+
 /* 05339: tile number across the three actor sets (0..399, 400..799, 800..) */
 void DrawSprite(register int16 tile, register int16 x, int16 y)
 {
@@ -66,6 +76,7 @@ void DrawSprite(register int16 tile, register int16 x, int16 y)
             DrawMaskedTile(actors3Tiles + (tile - 800) * 160, x, y);
         }
     }
+    SDL_ONLY(else RecordHiddenSprite(tile, x, y);)
 }
 
 /* 053CB: identical to DrawSprite */
@@ -80,6 +91,7 @@ void DrawSprite2(register int16 tile, register int16 x, int16 y)
             DrawMaskedTile(actors3Tiles + (tile - 800) * 160, x, y);
         }
     }
+    SDL_ONLY(else RecordHiddenSprite(tile, x, y);)
 }
 
 /* 0545D: DrawSprite, clipped to the 40x185 play area instead of IsOnScreen */

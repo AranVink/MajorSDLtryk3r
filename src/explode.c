@@ -28,6 +28,7 @@ void NewExplosion(int16 x, int16 y, int16 kind)
             explosions[i].y = y;
             explosions[i].active = kind;
             explosions[i].timer = 0;
+            SDL_ONLY(SceneNewObject(SCENE_EXPLOSION, i);)
             i = 50;
         }
     }
@@ -43,6 +44,7 @@ void UpdateExplosions(void)
 
     for (; i < 50; i++) {
         if (explosions[i].active) {
+            SDL_ONLY(SceneObject(SCENE_EXPLOSION, i, explosions[i].x, explosions[i].y);)
             switch (explosions[i].active) {
             case 1:
                 if (IsOnScreen(explosions[i].x, explosions[i].y)) {

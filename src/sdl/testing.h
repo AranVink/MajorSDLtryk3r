@@ -77,7 +77,7 @@ static void TestShot(const char *name)
     SDL_DestroySurface(surface);
 }
 
-static void Present(void);
+static int Present(void);
 
 static void TestWindowShot(const char *name)
 {
