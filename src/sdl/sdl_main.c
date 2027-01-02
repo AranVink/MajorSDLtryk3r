@@ -210,6 +210,10 @@ static void PollEvents(void)
         case SDL_EVENT_KEY_UP:
             QueueKey(ToPCScancode(event.key.scancode) | 0x80);
             break;
+        case SDL_EVENT_MOUSE_MOTION:
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            NowPlayingHandleMouse(renderer, &event);
+            break;
         case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             SetFrameRate();
             break;
@@ -416,6 +420,7 @@ static int Present(void)
     int isScene = SceneIsLevel() && (isWidescreen || isSmooth);
 
     if (renderer == NULL) return 0;
+    if (NowPlayingHasChanged()) needsRedraw = 1;
     if (EgaHasChanged() || (isScene && isSmooth && SceneIsMoving())) needsRedraw = 1;
     if (needsRedraw) {
         SDL_FRect area;
@@ -432,6 +437,7 @@ static int Present(void)
         }
         SDL_RenderClear(renderer);
         SDL_RenderTexture(renderer, texture, NULL, &area);
+        NowPlayingDraw(renderer, &area);
         SDL_RenderPresent(renderer);
         needsRedraw = 0;
         return 1;
@@ -605,6 +611,10 @@ static void Usage(void)
         "  --save DIR      directory for high scores, saved games and settings\n"
         "  --fullscreen    start in full screen (Alt+Enter switches)\n"
         "  --scale N       window height, N x 240 (default 3)\n"
+        "  --music [DIR]   music from your own audio files (see docs/music.md)\n"
+        "  --soloist       music from Spotify Soloist (see docs/music.md, also for its terms)\n"
+        "  --metal         metal versions of the title song and fanfare; with --music, or\n"
+        "                  else from Soloist\n"
         "  --help          show this help\n");
 }
 
@@ -634,6 +644,7 @@ static int FindDataDir(char *result, size_t size)
 
 static void Cleanup(void)
 {
+    RecordingStop();
     SoundClose();
     SDL_Quit();
 }
@@ -642,7 +653,8 @@ static void Cleanup(void)
 int PlatformStart(int argc, char **argv)
 {
     char dataDir[PATH_MAX] = "", saveDir[PATH_MAX] = "";
-    int i;
+    const char *musicDir = NULL;
+    int i, useMusic = 0, useSoloist = 0, useMetal = 0;
 
     OpenConsole();
     for (i = 1; i < argc; i++) {
@@ -652,11 +664,23 @@ int PlatformStart(int argc, char **argv)
         else if (strcmp(argv[i], "--save") == 0 && next) { snprintf(saveDir, sizeof(saveDir), "%s", next); i++; }
         else if (strcmp(argv[i], "--scale") == 0 && next) { windowScale = SDL_clamp(atoi(next), 1, 16); i++; }
         else if (strcmp(argv[i], "--fullscreen") == 0) isFullscreen = 1;
+        else if (strcmp(argv[i], "--soloist") == 0) useSoloist = 1;
+        else if (strcmp(argv[i], "--metal") == 0) useMetal = 1;
+        else if (strcmp(argv[i], "--music") == 0) {
+            useMusic = 1;
+            if (next != NULL && strncmp(next, "--", 2) != 0) { musicDir = next; i++; }
+        }
         else {
             Usage();
             exit(strcmp(argv[i], "--help") == 0 ? 0 : 1);
         }
     }
+
+    if (useMusic && useSoloist) {
+        fprintf(stderr, "error: choose one of --music and --soloist\n");
+        exit(1);
+    }
+    if (useMetal && !useMusic) useSoloist = 1;
 
     SDL_SetAppMetadata("Major Stryker (Strykore SDL3)", "1.4", NULL);
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
@@ -674,6 +698,11 @@ int PlatformStart(int argc, char **argv)
     }
     DosSetPaths(dataDir, saveDir);
     LoadDisplaySettings();
+    /* The recordings are louder than the AdLib. A saved choice replaces this default. */
+    if (useMusic || useSoloist) SoundSetVolume(VOLUME_MUSIC, VOLUME_MAX * 8 / 10);
+    SoundLoadVolumes();
+    if (useMusic) RecordingStartFiles(musicDir, saveDir, useMetal);
+    if (useSoloist) RecordingStartSoloist(useMetal);
 #ifdef TESTING
     TestStart();
 #endif

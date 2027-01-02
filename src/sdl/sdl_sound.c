@@ -39,6 +39,8 @@ void SBService(void);                   /* digisnd.c */
 static SDL_AudioStream *stream = NULL;
 static opl3_chip chip;
 
+static int volumes[2] = { VOLUME_MAX, VOLUME_MAX };
+
 /* PIT channel 0 */
 static dword timerDivisor = 65536;
 static Uint64 timerPhase = 0;           /* in PIT clocks x SAMPLE_RATE */
@@ -134,7 +136,7 @@ static int MixSpeaker(void)
 /* Make the next `count` stereo samples. Runs the interrupt handlers on the way. */
 void SoundMix(Sint16 *samples, int count)
 {
-    int i;
+    int i, isOplMuted = RecordingIsMuting();
 
     for (i = 0; i < count; i++) {
         Sint16 opl[2];
@@ -146,9 +148,11 @@ void SoundMix(Sint16 *samples, int count)
             TimerInterruptService();
         }
         OPL3_Generate(&chip, opl);
-        mono = MixVoice() + MixSpeaker();
-        left = opl[0] + mono;
-        right = opl[1] + mono;
+        if (isOplMuted) opl[0] = opl[1] = 0;
+        mono = (MixVoice() + MixSpeaker()) * volumes[VOLUME_SOUND] / VOLUME_MAX;
+        left = opl[0] * volumes[VOLUME_MUSIC] / VOLUME_MAX + mono;
+        right = opl[1] * volumes[VOLUME_MUSIC] / VOLUME_MAX + mono;
+        RecordingMix(&left, &right, volumes[VOLUME_MUSIC]);
         samples[i * 2] = SDL_clamp(left, -32768, 32767);
         samples[i * 2 + 1] = SDL_clamp(right, -32768, 32767);
     }
@@ -200,6 +204,40 @@ void disable(void)
 void enable(void)
 {
     if (stream != NULL) SDL_UnlockAudioStream(stream);
+}
+
+int SoundGetVolume(int kind) { return volumes[kind]; }
+
+void SoundSetVolume(int kind, int volume)
+{
+    disable();
+    volumes[kind] = SDL_clamp(volume, 0, VOLUME_MAX);
+    enable();
+    if (kind == VOLUME_MUSIC) RecordingSetVolume(volumes[kind] * 100 / VOLUME_MAX);
+}
+
+/* Like the aspect ratio, these have their own file: CONFIG.MS keeps the DOS game's
+   format. */
+void SoundLoadVolumes(void)
+{
+    FILE *fp = fopen("volume.ms", "r");
+    int music, sound;
+
+    if (fp == NULL) return;
+    if (fscanf(fp, "music_volume %d sound_volume %d", &music, &sound) == 2) {
+        SoundSetVolume(VOLUME_MUSIC, music);
+        SoundSetVolume(VOLUME_SOUND, sound);
+    }
+    fclose(fp);
+}
+
+void SoundSaveVolumes(void)
+{
+    FILE *fp = fopen("volume.ms", "w");
+
+    if (fp == NULL) return;
+    fprintf(fp, "music_volume %d\r\nsound_volume %d\r\n", volumes[VOLUME_MUSIC], volumes[VOLUME_SOUND]);
+    fclose(fp);
 }
 
 void SoundSetTimerRate(word divisor)

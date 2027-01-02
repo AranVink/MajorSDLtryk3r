@@ -15,6 +15,7 @@ Duke Nukem II shares with Major Stryker gave `digisnd.c` its name and its functi
 
 The Linux and Windows versions play AdLib music with [Nuked OPL3](https://github.com/nukeykt/Nuked-OPL3)
 by Nuke.YKT, in the copy that comes with [AdPlug](https://adplug.github.io/), and
-use [SDL3](https://www.libsdl.org/) for everything else. The
+use [SDL3](https://www.libsdl.org/) for everything else. Cover art is decoded with
+[stb_image](https://github.com/nothings/stb) by Sean Barrett and contributors. The
 aspect ratio option follows the behaviour of [RigelEngine](https://github.com/lethal-guitar/RigelEngine)
 by Nikolai Wuttke; none of its code is used.

@@ -576,7 +576,7 @@ void DrawRedefineMenuLine(byte row, byte color)
 #ifdef PLATFORM_DOS
 char *optionsMenuLines[7] = {
 #else
-char *optionsMenuLines[9] = {
+char *optionsMenuLines[10] = {
 #endif
     "Keyboard Select", "Joystick Select", "Sound Select", "Toggle Music",
 #ifdef PLATFORM_DOS
@@ -586,7 +586,7 @@ char *optionsMenuLines[9] = {
 #endif
     "Music Jukebox", "Effects Jukebox"
 #ifdef PLATFORM_SDL
-    , "Widescreen", "Smooth Motion"
+    , "Volume", "Widescreen", "Smooth Motion"
 #endif
 };
 byte d_1eef[4] = { 0, 0, 0, 0 };
@@ -610,7 +610,7 @@ void ShowGameRedefineMenu(void)
     DrawRedefineMenuLine(0x11, 12);
     DrawRedefineMenuLine(0x12, 12);
 #ifdef PLATFORM_SDL
-    for (k = 0x13; k <= 0x14; k++) DrawRedefineMenuLine(k, 2);
+    for (k = 0x13; k <= 0x15; k++) DrawRedefineMenuLine(k, 2);
 #endif
     DrawRedefineMenuLine(optionsMenuRow, 10);
 #ifdef PLATFORM_DOS
@@ -638,8 +638,9 @@ void ShowGameRedefineMenu(void)
         if (lastScancode == 0x32) choice = 17;
         if (lastScancode == 0x12) choice = 18;
 #ifdef PLATFORM_SDL
-        if (lastScancode == 0x11) choice = 19;
-        if (lastScancode == 0x18) choice = 20;
+        if (lastScancode == 0x2f) choice = 19;
+        if (lastScancode == 0x11) choice = 20;
+        if (lastScancode == 0x18) choice = 21;
 #endif
         if (choice) {
             DrawRedefineMenuLine(optionsMenuRow, 2);
@@ -654,7 +655,7 @@ void ShowGameRedefineMenu(void)
             if (optionsMenuRow == 16) optionsMenuRow = 15;
             if (optionsMenuRow == 15) DrawRedefineMenuLine(0x11, 12);
 #else
-            if (optionsMenuRow < 12) optionsMenuRow = 20;
+            if (optionsMenuRow < 12) optionsMenuRow = 21;
             if (optionsMenuRow == 16) DrawRedefineMenuLine(0x11, 12);
 #endif
             if (optionsMenuRow == 17) DrawRedefineMenuLine(0x12, 12);
@@ -667,7 +668,7 @@ void ShowGameRedefineMenu(void)
             if (optionsMenuRow > 18) optionsMenuRow = 12;
             if (optionsMenuRow == 16) optionsMenuRow = 17;
 #else
-            if (optionsMenuRow > 20) optionsMenuRow = 12;
+            if (optionsMenuRow > 21) optionsMenuRow = 12;
 #endif
             if (optionsMenuRow == 18) DrawRedefineMenuLine(0x11, 12);
 #ifdef PLATFORM_DOS
@@ -692,8 +693,9 @@ void ShowGameRedefineMenu(void)
         if (choice == 17) ShowMusicJukebox();
         if (choice == 18) ShowSoundTest();
 #ifdef PLATFORM_SDL
-        if (choice == 19) ToggleWidescreen();
-        if (choice == 20) ToggleSmoothMotion();
+        if (choice == 19) ShowVolumeMenu();
+        if (choice == 20) ToggleWidescreen();
+        if (choice == 21) ToggleSmoothMotion();
 #endif
         if (choice) {
             done = 1;
@@ -738,7 +740,13 @@ void ShowMusicJukebox(void)
             } while (!FindGroupEntryEpisode(songFileNames[n - 1]) && songCount > n);
         }
         if (songCount < n) n = songCount;
+#ifdef PLATFORM_SDL
+        RecordingSetJukebox(1);
+#endif
         if (lastScancode == 0x1c || cmdFire) StartMusic(songFileNames[n - 1]);
+#ifdef PLATFORM_SDL
+        RecordingSetJukebox(0);
+#endif
         DrawTextLine("                          ", 7, 0x7c, 0, 1);
         DrawTextLineCentered(songTitles[n - 1], 7, 0x7c, 9, 0);
         WaitSpinner(2, 0x80, 0x8c);
@@ -749,6 +757,55 @@ void ShowMusicJukebox(void)
 }
 
 #ifdef PLATFORM_SDL
+/* Not in the DOS game: a line of the volume menu, with a mark for every 10% */
+void DrawVolumeLine(int16 kind, int16 isSelected)
+{
+    char bar[VOLUME_MAX + 1];
+    char number[8];
+    int16 volume, i, y;
+
+    volume = SoundGetVolume(kind);
+    y = 0x70 + kind * 12;
+    for (i = 0; i < VOLUME_MAX; i++) bar[i] = i < volume ? '*' : '-';
+    bar[VOLUME_MAX] = '\0';
+    sprintf(number, "%3d", volume * 100 / VOLUME_MAX);
+    DrawTextLine("                          ", 7, y, 0, 1);
+    DrawTextLine(kind == VOLUME_MUSIC ? "Music" : "Sound", 9, y, isSelected ? 10 : 2, 0);
+    DrawTextLine(bar, 16, y, isSelected ? 10 : 2, 0);
+    DrawTextLine(number, 28, y, isSelected ? 10 : 2, 0);
+}
+
+/* Not in the DOS game: the volume of the music, and of the sound effects */
+void ShowVolumeMenu(void)
+{
+    int16 step;
+    register int16 kind;
+
+    kind = VOLUME_MUSIC;
+    DrawTextFrame(0x14, 0x3c, 0xf, 0x68, 2, 4, 0);
+    DrawLargeBackedTextLine("VOLUME", 14, 0x4c, 0, 0, 0);
+    DrawTextLine("Press left right to change", 7, 0x62, 2, 0);
+    DrawTextLine("Press ESC to quit ", 0xb, 0x8c, 2, 0);
+    DrawVolumeLine(VOLUME_SOUND, false);
+    cmdBomb = 0;
+    while (lastScancode != 1 && !cmdBomb) {
+        if (lastScancode == 0x48 || cmdNorth || lastScancode == 0x50 || cmdSouth) {
+            DrawVolumeLine(kind, false);
+            kind = kind == VOLUME_MUSIC ? VOLUME_SOUND : VOLUME_MUSIC;
+        }
+        step = 0;
+        if (lastScancode == 0x4b || cmdWest) step = -1;
+        if (lastScancode == 0x4d || cmdEast) step = 1;
+        if (step != 0) {
+            SoundSetVolume(kind, SoundGetVolume(kind) + step);
+            if (kind == VOLUME_SOUND) StartSound(7);    /* an explosion, to hear the change */
+        }
+        DrawVolumeLine(kind, true);
+        WaitSpinner(2, 0x80, 0x8c);
+    }
+    SoundSaveVolumes();
+}
+
 /* Not in the DOS game: 4:3 or square pixels. See PictureArea() in sdl_main.c. */
 void ToggleAspectRatio(void)
 {

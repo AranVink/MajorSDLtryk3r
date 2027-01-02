@@ -33,6 +33,9 @@ program's directory, and `data/` next to the program.
 | `--save DIR`   | directory for high scores, saved games and settings          |
 | `--fullscreen` | start in full screen                                         |
 | `--scale N`    | window height, N x 240 (default 3)                           |
+| `--music [DIR]`| [music from your own files](docs/music.md#music-from-your-own-files)      |
+| `--soloist`    | [music from Spotify](docs/music.md#music-from-spotify) |
+| `--metal`      | metal title song and fanfare; add it to `--music`, or else it uses Spotify |
 
 High scores, saved games and settings go to `~/.local/share/strykore/` unless `--save`
 says otherwise. They have the DOS game's format. To continue DOS saves, copy
@@ -85,6 +88,11 @@ wide. The picture is corrected for that by default, with the same rules as
 [RigelEngine](https://github.com/lethal-guitar/RigelEngine). *Aspect Ratio* under Game
 Options switches to square pixels at a whole scale, and back.
 
+### Volume
+
+*Volume* under Game Options sets the volume of the music and of the sound effects. Choose with
+up and down, and change with left and right.
+
 ## Building for Windows
 
 From Linux, you need [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) or your
@@ -100,6 +108,16 @@ should work too.
 
 Saved games and settings go to `%APPDATA%\strykore\`. The closing text screen is not shown.
 
+## Recorded music
+
+The game can play recordings of its songs instead of the AdLib music: from audio files you bought, with
+`--music`, or from Spotify, with `--soloist`. `--metal` adds metal versions of the title song and the
+fanfare. [Recorded music](docs/music.md) explains where to buy the songs, where to put them, and how to
+set up Spotify.
+
+Using Spotify to create games is against its developer policy, so `--soloist` is at your own risk. Read
+[the notes on its terms](docs/music.md#music-from-spotify) first.
+
 ## How it is put together
 
 The game code is Strykore's. [src/platform.h](src/platform.h) defines `PLATFORM_LINUX` or
@@ -114,6 +132,10 @@ blocks that these builds skip.
 | `src/sdl/scene.c`     | records what a level draws, and draws it again                  |
 | `src/sdl/quicksave.c` | quick saves                                                     |
 | `src/sdl/sdl_sound.c` | AdLib, Sound Blaster (ADPCM) and PC speaker, mixed into one stream |
+| `src/sdl/recordings.c`| recordings instead of the AdLib music, and [`--music`](docs/music.md#music-from-your-own-files) |
+| `src/sdl/mfdecode.c`  | decodes audio files on Windows                                  |
+| `src/sdl/soloist.c`   | [`--soloist`](docs/music.md#music-from-spotify)                              |
+| `src/sdl/nowplaying.c`| the cover and details of the song that Spotify plays            |
 | `src/sdl/sdl_main.c`  | window, timing, keyboard, gamepad, options                      |
 | `src/sdl/dosrtl.c`    | Turbo C library functions the game relies on: files, `rand()`   |
 | `src/sdl/bss.c`       | the game's uninitialised variables                              |

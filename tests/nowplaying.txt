@@ -1,0 +1,12 @@
+40 key 1c
+4500 wait 3000
+4510 window corner.bmp
+4520 size 1280x720
+4540 window side.bmp
+4541 click 400x400
+4542 click 1200x60
+4543 wait 500
+4550 size 960x720
+4560 wait 6500
+4570 window later.bmp
+4600 quit -
