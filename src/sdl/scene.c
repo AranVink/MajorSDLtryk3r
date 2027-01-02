@@ -301,6 +301,48 @@ static int FirstColumn(const Op *op)
     return 0;
 }
 
+/* The left and right edge of the first `count` sprites of an object */
+static void FindEdges(const Op *ops, int count, int *left, int *right)
+{
+    int i, row, col, bit;
+
+    *left = 32767;
+    *right = -32768;
+    for (i = 0; i < count; i++) {
+        const Op *op = &ops[i];
+
+        if (op->kind != OP_MASKED) continue;
+        for (col = 0; col < op->cols; col++) {
+            int bits = 0, x = op->x + col * 8;
+
+            for (row = 0; row < op->rows; row++) bits |= op->src[(row * op->cols + col) * 5];
+            for (bit = 0; bit < 8; bit++) {
+                if (!(bits & (0x80 >> bit))) continue;
+                if (x + bit < *left) *left = x + bit;
+                if (x + bit > *right) *right = x + bit;
+            }
+        }
+    }
+}
+
+/* Tanks, boats and the like move by 8 pixels in every other frame, but have two pictures
+   that are about 4 pixels apart. How far did the picture move within its tiles? */
+static int PictureShift(const Op *ops, int count, const Op *lastOps, int lastCount)
+{
+    int left, right, lastLeft, lastRight, shift;
+
+    /* Hits are drawn after the object itself, and not in every frame. */
+    if (count > lastCount) count = lastCount;
+    if (count == 0) return 0;
+    FindEdges(ops, count, &left, &right);
+    FindEdges(lastOps, count, &lastLeft, &lastRight);
+    if (left > right || lastLeft > lastRight) return 0;
+    shift = left - lastLeft;
+    if (right - lastRight != shift) return 0;       /* it changed its shape */
+    shift -= ops[0].x - lastOps[0].x;
+    return abs(shift) <= 5 ? shift : 0;
+}
+
 static const Group *FindGroup(const Frame *frame, const Group *group)
 {
     int i;
@@ -332,7 +374,7 @@ static void FindMovement(Frame *frame, const Frame *before)
         Group *group = &frame->groups[g];
         const Group *last = isCut || group->kind == SCENE_NOTHING ? NULL : FindGroup(before, group);
         Op *ops = &frame->ops[group->firstOp];
-        int dx = 0, dy = 0, isAttached = group->kind == SCENE_PLAYER || group->kind == SCENE_SHIELD;
+        int dx = 0, dy = 0, shift = 0, isAttached = group->kind == SCENE_PLAYER || group->kind == SCENE_SHIELD;
 
         if (last != NULL) {
             dx = group->x - last->x;
@@ -345,6 +387,9 @@ static void FindMovement(Frame *frame, const Frame *before)
         if (abs(dx) > 48 || abs(dy) > 48) {
             last = NULL;
             dx = dy = 0;
+        }
+        if (last != NULL && group->kind == SCENE_ACTOR) {
+            shift = PictureShift(ops, group->opCount, &before->ops[last->firstOp], last->opCount);
         }
 
         for (i = 0; i < group->opCount; i++) {
@@ -363,6 +408,7 @@ static void FindMovement(Frame *frame, const Frame *before)
                     op->dy = y;
                 }
             }
+            op->dx += shift;
             /* What belongs to the ship moves along with it, see DrawOp(). */
             if (isAttached) {
                 op->dx -= dx;
